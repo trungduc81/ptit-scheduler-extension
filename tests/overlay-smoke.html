@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="vi">
+<head><meta charset="utf-8"><title>Overlay smoke test</title></head>
+<body>
+  <script>
+    const memory = {};
+    window.chrome = window.chrome || {};
+    chrome.storage = {
+      local: {
+        get(keys, callback) {
+          const result = {};
+          for (const key of keys) result[key] = memory[key];
+          callback(result);
+        },
+        set(values, callback) { Object.assign(memory, values); callback?.(); },
+        remove(key, callback) { delete memory[key]; callback?.(); }
+      }
+    };
+    let pendingAi, progressListener;
+    chrome.runtime = {
+      lastError: null,
+      onMessage: { addListener(listener) { progressListener = listener; } },
+      sendMessage(message, callback) { pendingAi = { message, callback }; }
+    };
+  </script>
+  <script src="../scheduler-core.js"></script>
+  <script src="../overlay.js"></script>
+  <script>
+    window.postMessage({
+      type: "PTIT_COURSES_DATA",
+      payload: {
+        updatedAt: Date.now(),
+        ds_mon_hoc: [],
+        ds_nhom_to: [
+          {
+            ma_mon: "INT1405", ten_mon: "Các hệ thống phân tán", nhom_to: "01", to: "",
+            so_tc: "3", co_so: "Hà Đông", phong: "A101", sl_cl: 10, sl_cp: 60,
+            tkb: "Thứ 2,tiết 1->2,GV Nguyễn Văn A,04/01/27 đến 18/01/27"
+          },
+          {
+            ma_mon: "INT1405", ten_mon: "Các hệ thống phân tán", nhom_to: "02", to: "",
+            so_tc: "3", co_so: "Ngọc Trục", phong: "305-NT", sl_cl: 0, sl_cp: 60,
+            tkb: "Chủ nhật,tiết 8->9,GV Trần Văn B,04/01/27 đến 18/01/27"
+          }
+        ]
+      }
+    }, "*");
+
+    setTimeout(() => {
+      const shadow = document.getElementById("ptit-scheduler-host")?.shadowRoot;
+      const checkbox = shadow?.querySelector("#courseList input[type=checkbox]");
+      checkbox?.click();
+      const weekSelect = shadow?.getElementById("weekSelect");
+      if (weekSelect?.options.length > 1) {
+        weekSelect.selectedIndex = 1;
+        weekSelect.dispatchEvent(new Event("change"));
+      }
+      const assertions = {
+        host: Boolean(shadow),
+        sunday: Array.from(shadow?.querySelectorAll("table.tkb th") || []).some((cell) => cell.textContent.includes("Chủ nhật")),
+        course: shadow?.getElementById("courseList")?.textContent.includes("INT1405"),
+        schedule: shadow?.getElementById("planInfo")?.textContent.includes("Phương án 1/"),
+        exportEnabled: shadow?.getElementById("exportIcsBtn")?.disabled === false,
+        removedFilters: !shadow?.getElementById("campusFilter") && !shadow?.getElementById("lecturerFilter"),
+        weekOptions: weekSelect?.options.length === 4,
+        weeklyHeader: shadow?.querySelector('th[data-day="2"]')?.textContent.includes("04/01")
+      };
+      shadow.getElementById("geminiApiKey").value = "mock-key";
+      const solve = shadow.getElementById("aiSolveBtn");
+      solve.click();
+      progressListener({ action: "PTIT_AI_PROGRESS", requestId: pendingAi.message.requestId, message: "stream progress" });
+      assertions.progress = shadow.getElementById("aiSummary").textContent === "stream progress";
+      const success = { success: true, ranking: {
+        rankedPlans: [{ id: 0, rankScore: 90, reason: "mock ranking" }],
+        overallComment: "AI OK", model: "mock-flash", analyzedCount: 1, attempts: 1
+      } };
+      pendingAi.callback(success);
+      assertions.aiResult = shadow.getElementById("planInfo").textContent.includes("AI 90/100") && !solve.disabled;
+      solve.click();
+      shadow.getElementById("avoidEarly").click();
+      pendingAi.callback(success);
+      assertions.staleRejected = shadow.getElementById("aiSummary").textContent.includes("Lựa chọn đã thay đổi") &&
+        !shadow.getElementById("planInfo").textContent.includes("AI 90/100");
+      solve.click();
+      pendingAi.callback({ success: false, message: "mock network failure" });
+      assertions.localFallback = shadow.getElementById("aiSummary").textContent.includes("yêu cầu tiếng Việt chưa được AI đánh giá") &&
+        shadow.getElementById("planInfo").textContent.includes("Điểm cục bộ") && !solve.disabled;
+      document.body.dataset.smoke = Object.values(assertions).every(Boolean) ? "pass" : "fail";
+      document.body.textContent = JSON.stringify(assertions);
+    }, 100);
+  </script>
+</body>
+</html>

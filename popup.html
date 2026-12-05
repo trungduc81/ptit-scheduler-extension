@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>PTIT Smart Scheduler</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { width: 800px; margin: 0; padding: 14px; background: #f8fafc; color: #0f172a; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #b91c1c; padding-bottom: 8px; margin-bottom: 12px; }
+    h2 { margin: 0; color: #b91c1c; font-size: 17px; }
+    .badge { background: #fee2e2; color: #991b1b; padding: 3px 8px; border-radius: 12px; font-size: 12px; font-weight: 600; }
+    .grid-layout { display: grid; grid-template-columns: 270px 1fr; gap: 14px; }
+    .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; }
+    input[type="text"], select { width: 100%; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px; margin-bottom: 8px; }
+    .course-list { max-height: 230px; overflow-y: auto; border: 1px solid #f1f5f9; border-radius: 6px; padding: 4px; }
+    .course-item { display: flex; align-items: flex-start; gap: 6px; padding: 5px; border-bottom: 1px solid #f1f5f9; font-size: 12px; cursor: pointer; }
+    .course-item:hover { background: #f8fafc; }
+    .prefs { margin-top: 10px; font-size: 12px; display: flex; flex-direction: column; gap: 5px; }
+    .prefs label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    button.primary { width: 100%; margin-top: 10px; padding: 8px; background: #b91c1c; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; }
+    button.primary:hover { background: #991b1b; }
+    button.secondary { width: 100%; margin-top: 6px; padding: 6px; background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    button.secondary:hover { background: #e2e8f0; }
+    .nav-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .nav-bar button { padding: 4px 10px; border: 1px solid #cbd5e1; background: #fff; border-radius: 5px; cursor: pointer; }
+    table.tkb { width: 100%; border-collapse: collapse; font-size: 11px; table-layout: fixed; }
+    table.tkb th, table.tkb td { border: 1px solid #cbd5e1; text-align: center; padding: 3px; height: 34px; }
+    table.tkb th { background: #f1f5f9; font-weight: 600; }
+    .slot-filled { background: #dbeafe; border-color: #93c5fd !important; color: #1e3a8a; font-weight: 600; line-height: 1.2; }
+    .summary-list { margin-top: 10px; font-size: 12px; background: #f8fafc; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 6px; line-height: 1.6; }
+    .gv-tag { color: #b91c1c; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <header>
+    <h2>PTIT Smart Scheduler</h2>
+    <span id="statusBadge" class="badge">Đang kiểm tra dữ liệu...</span>
+  </header>
+
+  <div class="grid-layout">
+    <div class="panel">
+      <input type="text" id="searchInput" placeholder="Tìm mã môn hoặc tên môn..." />
+      <div id="courseList" class="course-list"></div>
+
+      <div class="prefs">
+        <strong>Tiêu chí tối ưu:</strong>
+        <label><input type="checkbox" id="onlyAvailable" checked /> Chỉ lấy lớp còn chỗ (SL > 0)</label>
+        <label><input type="checkbox" id="avoidMorning1" /> Tránh kíp 1 (tiết 1-2 sáng)</label>
+        <label><input type="checkbox" id="avoidSat" checked /> Ưu tiên nghỉ Thứ 7 / CN</label>
+        <label><input type="checkbox" id="sameCampus" checked /> Tránh đổi cơ sở trong ngày</label>
+        <label>Cơ sở ưu tiên:
+          <select id="campusFilter">
+            <option value="ALL">Tất cả cơ sở</option>
+            <option value="Hà Đông">Hà Đông</option>
+            <option value="Ngọc Trục">Ngọc Trục</option>
+          </select>
+        </label>
+      </div>
+
+      <button id="solveBtn" class="primary">Xếp lịch tối ưu</button>
+      <button id="clearWebBtn" class="secondary">Xóa các dòng đã bấm trên web</button>
+    </div>
+
+    <div class="panel">
+      <div class="nav-bar">
+        <button id="prevPlan">&lt; Trước</button>
+        <span id="planInfo">Bấm vào dòng trên web hoặc tick môn bên trái</span>
+        <button id="nextPlan">Sau &gt;</button>
+      </div>
+
+      <table class="tkb">
+        <thead>
+          <tr>
+            <th style="width: 44px;">Tiết</th>
+            <th>Thứ 2</th>
+            <th>Thứ 3</th>
+            <th>Thứ 4</th>
+            <th>Thứ 5</th>
+            <th>Thứ 6</th>
+            <th>Thứ 7</th>
+          </tr>
+        </thead>
+        <tbody id="tkbBody"></tbody>
+      </table>
+
+      <div id="selectedDetails" class="summary-list"></div>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
