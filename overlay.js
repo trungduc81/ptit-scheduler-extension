@@ -221,7 +221,9 @@
       table.tkb { width: 100%; border-collapse: collapse; font-size: 10.5px; table-layout: fixed; }
       table.tkb th, table.tkb td { border: 1px solid #cbd5e1; text-align: center; padding: 2px; height: 27px; }
       table.tkb th { background: #f1f5f9; font-weight: 600; }
-      .slot-filled { font-weight: 600; line-height: 1.15; color: #1e3a8a; }
+      .slot-filled { font-weight: 600; line-height: 1.15; color: #1e3a8a; white-space: pre-line; }
+      .slot-stack { display: flex; flex-direction: column; gap: 2px; padding: 1px; }
+      .slot-chip { border-radius: 3px; padding: 2px; font-weight: 600; line-height: 1.1; color: #1e3a8a; font-size: 9.5px; white-space: pre-line; }
       .summary-list { margin-top: 8px; font-size: 11.5px; background: #f8fafc; padding: 7px 9px; border: 1px solid #e2e8f0; border-radius: 6px; line-height: 1.5; max-height: 125px; overflow-y: auto; }
       .gv-tag { color: #b91c1c; font-weight: 600; }
     </style>
@@ -252,6 +254,10 @@
             <label class="chk-row"><input type="checkbox" id="sameCampus" checked /> Không đổi cơ sở/ngày</label>
             <label class="chk-row"><input type="checkbox" id="compactSchedule" checked /> Hạn chế tiết trống</label>
           </div>
+
+          <select id="campusFilter" title="Lọc theo cơ sở học">
+            <option value="ALL">Tất cả cơ sở</option>
+          </select>
 
           <div class="ai-box">
             <label>✨ Yêu cầu xếp lịch gửi Gemini AI</label>
@@ -347,6 +353,24 @@
       if (Number(g.sl_cl) > 0) subject.availableGroups++;
     }
     uniqueSubjects = Array.from(mapSub.values()).sort((a, b) => a.ma.localeCompare(b.ma));
+
+    const campusSelect = $("campusFilter");
+    const prevCampus = campusSelect.value || "ALL";
+    const campuses = Array.from(
+      new Set(rawNhomTo.map((g) => String(g.co_so || "").trim()).filter(Boolean))
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+    campusSelect.replaceChildren();
+    const allOpt = document.createElement("option");
+    allOpt.value = "ALL";
+    allOpt.textContent = "Tất cả cơ sở";
+    campusSelect.appendChild(allOpt);
+    for (const campus of campuses) {
+      const opt = document.createElement("option");
+      opt.value = campus;
+      opt.textContent = `Chỉ cơ sở: ${campus}`;
+      campusSelect.appendChild(opt);
+    }
+    campusSelect.value = campuses.includes(prevCampus) ? prevCampus : "ALL";
 
     renderCourseList($("searchInput").value);
     buildRawCombinations();
@@ -540,6 +564,7 @@
     }
 
     const onlyAvailable = $("onlyAvailable").checked;
+    const campusFilter = $("campusFilter").value || "ALL";
     const groupedBySubject = [];
 
     for (const code of allTargetCodes) {
@@ -550,6 +575,9 @@
 
       let candidates = rawNhomTo.filter((g) => g.ma_mon === code && g.parsedSessions.length > 0);
       if (onlyAvailable) candidates = candidates.filter((g) => Number(g.sl_cl) > 0);
+      if (campusFilter !== "ALL") {
+        candidates = candidates.filter((g) => String(g.co_so || "").trim() === campusFilter);
+      }
 
       if (candidates.length === 0) {
         validSchedules = [];
@@ -565,7 +593,7 @@
 
     groupedBySubject.sort((a, b) => a.length - b.length);
     validSchedules = generateRankedCombinations(groupedBySubject, getSchedulePrefs(), {
-      beamWidth: 240,
+      beamWidth: 320,
       maxResults: 120
     });
     currentPlanIndex = 0;
@@ -623,14 +651,25 @@
       grp.parsedSessions
         .filter((session) => sessionOccursInWeek(session, currentWeekStart))
         .forEach((s) => {
-        for (let p = s.startPeriod; p <= s.endPeriod; p++) {
-          if (p >= 1 && p <= maxPeriod) {
-            grid[p][s.thu] = {
-              text: `${grp.ma_mon}\nN${grp.nhom_to}${grp.to ? "-T" + grp.to : ""} (${grp.phong || ""})`,
-              bg
-            };
+          const phase = Number.isFinite(s.startDate) && Number.isFinite(s.endDate)
+            ? `${formatShortDate(s.startDate)}–${formatShortDate(s.endDate)}`
+            : "";
+          const baseText = `${grp.ma_mon}\nN${grp.nhom_to}${grp.to ? "-T" + grp.to : ""} (${grp.phong || ""})`;
+          const entryKey = `${grp.ma_mon}|${grp.nhom_to}|${grp.to || ""}|${phase}`;
+          for (let p = s.startPeriod; p <= s.endPeriod; p++) {
+            if (p >= 1 && p <= maxPeriod) {
+              if (!grid[p][s.thu]) grid[p][s.thu] = [];
+              if (!grid[p][s.thu].some((entry) => entry.key === entryKey)) {
+                grid[p][s.thu].push({
+                  key: entryKey,
+                  text: baseText,
+                  phase,
+                  bg,
+                  title: `${grp.ma_mon} - ${grp.ten_mon} (${phase || "cả kỳ"})`
+                });
+              }
+            }
           }
-        }
         });
     });
 
@@ -643,10 +682,25 @@
 
       for (let d = 2; d <= 8; d++) {
         const td = document.createElement("td");
-        if (grid[p][d]) {
+        const entries = grid[p][d];
+        if (entries?.length === 1) {
           td.className = "slot-filled";
-          td.style.background = grid[p][d].bg;
-          td.textContent = grid[p][d].text;
+          td.style.background = entries[0].bg;
+          td.textContent = entries[0].text;
+          td.title = entries[0].title;
+        } else if (entries?.length > 1) {
+          td.style.padding = "1px";
+          const stack = document.createElement("div");
+          stack.className = "slot-stack";
+          for (const entry of entries) {
+            const chip = document.createElement("div");
+            chip.className = "slot-chip";
+            chip.style.background = entry.bg;
+            chip.textContent = entry.phase ? `${entry.text}\n${entry.phase}` : entry.text;
+            chip.title = entry.title;
+            stack.appendChild(chip);
+          }
+          td.appendChild(stack);
         }
         tr.appendChild(td);
       }
@@ -673,14 +727,46 @@
   // =========================================================
   // 4. BẮT CLICK TRỰC TIẾP TRÊN BẢNG WEB PTIT & HIGHLIGHT
   // =========================================================
+  const tableColCache = new WeakMap();
+
+  function resolveTableColumns(table) {
+    if (!table) return { ma: 1, ten: 2, nhom: 3, to: 4 };
+    if (tableColCache.has(table)) return tableColCache.get(table);
+
+    const headers = Array.from(table.querySelectorAll("thead th")).map((th) =>
+      th.textContent.trim().toLowerCase()
+    );
+    const cols = { ma: -1, ten: -1, nhom: -1, to: -1 };
+    headers.forEach((text, index) => {
+      if (cols.ma < 0 && /mã\s*(mh|môn)/.test(text)) cols.ma = index;
+      else if (cols.ten < 0 && /tên\s*(mh|môn)/.test(text)) cols.ten = index;
+      else if (cols.nhom < 0 && /^(nmh|nhóm(\s*mh)?)$/.test(text)) cols.nhom = index;
+      else if (cols.to < 0 && /^(tth|tổ(\s*th)?)$/.test(text)) cols.to = index;
+    });
+
+    const resolved = cols.ma >= 0 && cols.nhom >= 0
+      ? {
+          ma: cols.ma,
+          ten: cols.ten >= 0 ? cols.ten : cols.ma + 1,
+          nhom: cols.nhom,
+          to: cols.to >= 0 ? cols.to : cols.nhom + 1
+        }
+      : { ma: 1, ten: 2, nhom: 3, to: 4 };
+
+    if (headers.length) tableColCache.set(table, resolved);
+    return resolved;
+  }
+
   function getRowInfo(tr) {
     const tds = tr.querySelectorAll("td");
-    if (tds.length < 5) return null;
+    const cols = resolveTableColumns(tr.closest("table"));
+    const minNeeded = Math.max(cols.ma, cols.nhom) + 1;
+    if (tds.length < minNeeded) return null;
 
-    const ma_mon = tds[1]?.innerText.trim();
-    const ten_mon = tds[2]?.innerText.trim();
-    const nhom_to = tds[3]?.innerText.trim();
-    const rawTo = tds[4]?.innerText.trim();
+    const ma_mon = tds[cols.ma]?.innerText.trim();
+    const ten_mon = tds[cols.ten]?.innerText.trim() || "";
+    const nhom_to = tds[cols.nhom]?.innerText.trim();
+    const rawTo = tds[cols.to]?.innerText.trim();
     const to = !rawTo || rawTo === "-" ? "" : rawTo;
 
     if (!ma_mon || !nhom_to || !/^[A-ZÀ-Ỹ][A-Z0-9_-]{2,}$/i.test(ma_mon)) return null;
@@ -919,7 +1005,7 @@
   $("toggleBtn").addEventListener("click", () => $("drawer").classList.toggle("hidden"));
   $("closeDrawer").addEventListener("click", () => $("drawer").classList.add("hidden"));
   $("searchInput").addEventListener("input", (e) => renderCourseList(e.target.value));
-  ["onlyAvailable", "avoidEarly", "avoidWeekend", "sameCampus", "compactSchedule"].forEach((id) => {
+  ["onlyAvailable", "avoidEarly", "avoidWeekend", "sameCampus", "compactSchedule", "campusFilter"].forEach((id) => {
     $(id).addEventListener("change", () => buildRawCombinations());
   });
 
@@ -952,7 +1038,7 @@
     link.download = `PTIT-TKB-phuong-an-${currentPlanIndex + 1}.ics`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    $("aiSummary").textContent = `Đã xuất ${result.eventCount} buổi học dạng cả ngày, có ghi rõ số tiết${result.skippedSessions ? `; bỏ qua ${result.skippedSessions} buổi thiếu ngày` : ""}.`;
+    $("aiSummary").textContent = `Đã xuất ${result.eventCount} buổi học theo khung giờ PTIT (UTC+7)${result.skippedSessions ? `; bỏ qua ${result.skippedSessions} buổi thiếu ngày` : ""}.`;
   });
 
   $("clearAllBtn").addEventListener("click", () => {

@@ -18,6 +18,24 @@
     8: "Chủ nhật"
   };
 
+  // Khung giờ chuẩn PTIT Hà Nội (6 kíp chính: 07:00, 09:00, 12:00, 14:00, 16:00, 18:00)
+  const PERIOD_TIMES = {
+    1: { start: [7, 0], end: [7, 50] },
+    2: { start: [8, 0], end: [8, 50] },
+    3: { start: [9, 0], end: [9, 50] },
+    4: { start: [10, 0], end: [10, 50] },
+    5: { start: [12, 0], end: [12, 50] },
+    6: { start: [13, 0], end: [13, 50] },
+    7: { start: [14, 0], end: [14, 50] },
+    8: { start: [15, 0], end: [15, 50] },
+    9: { start: [16, 0], end: [16, 50] },
+    10: { start: [17, 0], end: [17, 50] },
+    11: { start: [18, 0], end: [18, 50] },
+    12: { start: [19, 0], end: [19, 50] },
+    13: { start: [20, 0], end: [20, 50] },
+    14: { start: [21, 0], end: [21, 50] }
+  };
+
   function parseVnDate(value) {
     const match = String(value || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})/);
     if (!match) return null;
@@ -238,6 +256,17 @@
     return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
   }
 
+  function toIcsDateTime(timestamp, hour, minute) {
+    return `${toIcsDate(timestamp)}T${String(hour).padStart(2, "0")}${String(minute).padStart(2, "0")}00`;
+  }
+
+  function getPeriodTimeRange(startPeriod, endPeriod) {
+    const startSlot = PERIOD_TIMES[startPeriod];
+    const endSlot = PERIOD_TIMES[endPeriod];
+    if (!startSlot || !endSlot) return null;
+    return { start: startSlot.start, end: endSlot.end };
+  }
+
   function addDays(timestamp, days) {
     const date = new Date(timestamp);
     date.setDate(date.getDate() + days);
@@ -289,7 +318,17 @@
       "PRODID:-//PTIT Smart Scheduler//VI",
       "CALSCALE:GREGORIAN",
       "METHOD:PUBLISH",
-      "X-WR-CALNAME:PTIT Smart Scheduler"
+      "X-WR-CALNAME:PTIT Smart Scheduler",
+      "X-WR-TIMEZONE:Asia/Ho_Chi_Minh",
+      "BEGIN:VTIMEZONE",
+      "TZID:Asia/Ho_Chi_Minh",
+      "BEGIN:STANDARD",
+      "TZOFFSETFROM:+0700",
+      "TZOFFSETTO:+0700",
+      "TZNAME:+07",
+      "DTSTART:19700101T000000",
+      "END:STANDARD",
+      "END:VTIMEZONE"
     ];
     let eventCount = 0;
     let skippedSessions = 0;
@@ -303,17 +342,24 @@
           continue;
         }
 
+        const timeRange = getPeriodTimeRange(session.startPeriod, session.endPeriod);
         let occurrence = firstMatchingDay(session.startDate, session.thu);
         let weekIndex = 0;
         while (occurrence <= session.endDate) {
           const summary = `[Tiết ${session.startPeriod}-${session.endPeriod}] ${group.ma_mon} - ${group.ten_mon}`;
           const description = `Nhóm ${group.nhom_to}${group.to ? `, tổ ${group.to}` : ""}; GV: ${group.lecturers || "Chưa rõ"}; Cơ sở: ${group.co_so || "Chưa rõ"}`;
+          const dtStart = timeRange
+            ? `DTSTART;TZID=Asia/Ho_Chi_Minh:${toIcsDateTime(occurrence, timeRange.start[0], timeRange.start[1])}`
+            : `DTSTART;VALUE=DATE:${toIcsDate(occurrence)}`;
+          const dtEnd = timeRange
+            ? `DTEND;TZID=Asia/Ho_Chi_Minh:${toIcsDateTime(occurrence, timeRange.end[0], timeRange.end[1])}`
+            : `DTEND;VALUE=DATE:${toIcsDate(addDays(occurrence, 1))}`;
           lines.push(
             "BEGIN:VEVENT",
             `UID:${escapeIcs(`${group.ma_mon}-${group.nhom_to}-${group.to || "0"}-${sessionIndex}-${weekIndex}@ptit-smart-scheduler`)}`,
             `DTSTAMP:${stamp}`,
-            `DTSTART;VALUE=DATE:${toIcsDate(occurrence)}`,
-            `DTEND;VALUE=DATE:${toIcsDate(addDays(occurrence, 1))}`,
+            dtStart,
+            dtEnd,
             `SUMMARY:${escapeIcs(summary)}`,
             `DESCRIPTION:${escapeIcs(description)}`,
             `LOCATION:${escapeIcs(group.phong || group.co_so || "")}`,
@@ -332,6 +378,8 @@
 
   return {
     DAY_NAMES,
+    PERIOD_TIMES,
+    getPeriodTimeRange,
     parseVnDate,
     formatVnDate,
     parseTkbString,

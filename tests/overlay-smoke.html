@@ -61,7 +61,7 @@
         course: shadow?.getElementById("courseList")?.textContent.includes("INT1405"),
         schedule: shadow?.getElementById("planInfo")?.textContent.includes("Phương án 1/"),
         exportEnabled: shadow?.getElementById("exportIcsBtn")?.disabled === false,
-        removedFilters: !shadow?.getElementById("campusFilter") && !shadow?.getElementById("lecturerFilter"),
+        campusFilter: shadow?.getElementById("campusFilter")?.options.length === 3,
         weekOptions: weekSelect?.options.length === 4,
         weeklyHeader: shadow?.querySelector('th[data-day="2"]')?.textContent.includes("04/01")
       };
