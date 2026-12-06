@@ -517,7 +517,6 @@
                     <option value="forbiddenDays">Nghỉ hẳn thứ</option>
                     <option value="maxDaysPerWeek">Tối đa ngày/tuần</option>
                     <option value="maxPeriodsPerDay">Tối đa tiết/ngày</option>
-                    <option value="campuses">Chỉ học cơ sở</option>
                     <option value="excludeLecturers">Loại giảng viên</option>
                   </select>
                   <select id="hardFilterSelect" aria-label="Giá trị lọc cứng"></select>
@@ -697,10 +696,6 @@
       options = [1, 2, 3, 4, 5, 6].map((n) => [n, `${n} ngày/tuần`]);
     } else if (type === "maxPeriodsPerDay") {
       options = [2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => [n, `${n} tiết/ngày`]);
-    } else if (type === "campuses") {
-      options = singleCampuses.length
-        ? singleCampuses.map((c) => [c, c])
-        : [["", "(Chưa có dữ liệu cơ sở)"]];
     }
     for (const [val, label] of options) {
       const opt = document.createElement("option");
@@ -768,11 +763,6 @@
       if (!Number.isInteger(n)) return;
       saveUndo();
       constraintsState.hard.maxPeriodsPerDay = n;
-    } else if (type === "campuses") {
-      const campus = $("hardFilterSelect").value.trim();
-      if (!campus || constraintsState.hard.campuses.includes(campus)) return;
-      saveUndo();
-      constraintsState.hard.campuses.push(campus);
     } else if (type === "excludeLecturers") {
       const raw = $("hardFilterText").value.trim();
       if (!raw) return;
