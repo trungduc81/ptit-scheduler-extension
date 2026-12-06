@@ -367,31 +367,30 @@
   }
 
 
-  const WEIGHTS = { early: 2, late: 2, weekend: 5, campusSwitch: 8, gaps: 2, daysOnCampus: 2, preferredLecturer: 5, daysOff: 5 };
+  const WEIGHTS = { avoidPeriods: 2, weekend: 5, gaps: 2, daysOnCampus: 2, preferredLecturer: 5, daysOff: 5 };
   const CRITERION_CAPS = {
-    early: 12,
-    late: 12,
+    avoidPeriods: 12,
     weekend: 2,
-    campusSwitch: 6,
     gaps: 24,
     daysOnCampus: 7,
     daysOff: 7,
     preferredLecturer: 1
   };
-  const MONOTONIC_KEYS = ["early", "late", "weekend", "campusSwitch", "daysOnCampus", "daysOff"];
+  const MONOTONIC_KEYS = ["avoidPeriods", "weekend", "daysOnCampus", "daysOff"];
   const SCORE_EPS = 1e-9;
-  /** @typedef {{hard:{onlyAvailable:boolean,campuses:string[],forbiddenDays:number[],forbiddenPeriods:{day:number,from:number,to:number}[],excludeLecturers:string[],requireLecturers:Object,mustInclude:string[],excludeGroups:string[],pinnedGroups:string[],maxPeriodsPerDay?:number,maxConsecutivePeriods?:number},soft:{weights:Object,preferLecturers:string[],preferDaysOff:number[]}} Constraints */
+  /** @typedef {{hard:{onlyAvailable:boolean,campuses:string[],forbiddenDays:number[],forbiddenPeriods:{day:number,from:number,to:number}[],excludeLecturers:string[],requireLecturers:Object,mustInclude:string[],excludeGroups:string[],pinnedGroups:string[],maxPeriodsPerDay?:number,maxConsecutivePeriods?:number,maxDaysPerWeek?:number},soft:{weights:Object,avoidPeriods:number[],preferLecturers:string[],preferDaysOff:number[]}} Constraints */
   function defaultConstraints() {
     return { hard: { onlyAvailable: true, campuses: [], forbiddenDays: [], forbiddenPeriods: [], excludeLecturers: [], requireLecturers: {}, mustInclude: [], excludeGroups: [], pinnedGroups: [] },
-      soft: { weights: { ...WEIGHTS }, preferLecturers: [], preferDaysOff: [] } };
+      soft: { weights: { ...WEIGHTS }, avoidPeriods: [], preferLecturers: [], preferDaysOff: [] } };
   }
   function migratePreferences(prefs = {}, pins = []) {
     const c = defaultConstraints();
     c.hard.onlyAvailable = prefs.onlyAvailable ?? true;
     c.hard.campuses = prefs.campusFilter && prefs.campusFilter !== "ALL" ? [prefs.campusFilter] : [];
     c.hard.pinnedGroups = pins.map(p => typeof p === "string" ? p : [p.ma_mon,p.nhom_to,p.to || ""].join("|"));
-    c.soft.weights = { ...WEIGHTS, early: prefs.avoidEarly ? 2 : 0, weekend: prefs.avoidWeekend ? 5 : 0,
-      campusSwitch: prefs.sameCampus ? 8 : 0, gaps: prefs.compactSchedule ? 2 : 0 };
+    if (prefs.avoidEarly) c.soft.avoidPeriods = [1, 2];
+    c.soft.weights = { ...WEIGHTS, avoidPeriods: prefs.avoidEarly ? 2 : 0, weekend: prefs.avoidWeekend ? 5 : 0,
+      gaps: prefs.compactSchedule ? 2 : 0 };
     return c;
   }
 
@@ -440,21 +439,23 @@
       ? Math.round(options.scoringWeeks)
       : derivedWeeks;
 
-    const sums = { early: 0, late: 0, weekend: 0, campusSwitch: 0, gaps: 0, daysOnCampus: 0, daysOff: 0 };
-    const maxs = { early: 0, late: 0, weekend: 0, campusSwitch: 0, gaps: 0, daysOnCampus: 0, daysOff: 0 };
+    const sums = { avoidPeriods: 0, weekend: 0, gaps: 0, daysOnCampus: 0, daysOff: 0 };
+    const maxs = { avoidPeriods: 0, weekend: 0, gaps: 0, daysOnCampus: 0, daysOff: 0 };
+    const avoidPeriodSet = new Set(c.soft.avoidPeriods || []);
     const preferDaysOff = c.soft.preferDaysOff || [];
     for (const days of weeks.values()) {
-      let early = 0, late = 0, weekend = 0, gaps = 0, campusSwitch = 0, daysOff = 0;
+      let avoidPeriods = 0, weekend = 0, gaps = 0, daysOff = 0;
       const daysOnCampus = days.size;
       for (const [thu, day] of days) {
         const ps = [...day.periods].sort((a, b) => a - b);
-        for (const p of ps) { if (p <= 2) early++; if (p >= 13) late++; }
+        if (avoidPeriodSet.size) {
+          for (const p of ps) if (avoidPeriodSet.has(p)) avoidPeriods++;
+        }
         if (thu >= 7) weekend++;
         if (ps.length) gaps += ps[ps.length - 1] - ps[0] + 1 - ps.length;
-        if (day.campuses.size > 1) campusSwitch += day.campuses.size - 1;
         if (preferDaysOff.includes(thu)) daysOff++;
       }
-      const cur = { early, late, weekend, campusSwitch, gaps, daysOnCampus, daysOff };
+      const cur = { avoidPeriods, weekend, gaps, daysOnCampus, daysOff };
       for (const key of Object.keys(sums)) {
         sums[key] += cur[key];
         if (cur[key] > maxs[key]) maxs[key] = cur[key];
@@ -474,7 +475,11 @@
       const value = key === "preferredLecturer"
         ? missingLecturers
         : 0.75 * (sums[key] / T) + 0.25 * maxs[key];
-      const cap = key === "preferredLecturer" ? Math.max(1, preferLecturers.length) : CRITERION_CAPS[key];
+      const cap = key === "preferredLecturer"
+        ? Math.max(1, preferLecturers.length)
+        : key === "avoidPeriods"
+          ? Math.max(1, avoidPeriodSet.size * 6)
+          : CRITERION_CAPS[key];
       const norm = Math.min(1, Math.max(0, value / cap));
       const w = Math.max(0, Number(weights[key]) || 0);
       const penalty = totalWeight > 0 ? 100 * (w / totalWeight) * norm : 0;
@@ -615,8 +620,8 @@
   /**
    * Admissible upper bound for branch-and-bound:
    * With fixed scoringWeeks T, adding any group can only increase or keep equal
-   * the weekly sum and weekly max of the 6 monotonic criteria (early, late,
-   * weekend, campusSwitch, daysOnCampus, daysOff). Since clamp(v/cap, 0, 1) is
+   * the weekly sum and weekly max of the 4 monotonic criteria (avoidPeriods,
+   * weekend, daysOnCampus, daysOff). Since clamp(v/cap, 0, 1) is
    * monotonically non-decreasing, their partial penalties are a proven lower
    * bound on final penalties. `gaps` and `preferredLecturer` are excluded
    * because adding a group can fill a gap or supply a preferred lecturer.
@@ -635,27 +640,28 @@
           const week = startOfWeek(date);
           if (!weeks.has(week)) weeks.set(week, new Map());
           const days = weeks.get(week);
-          if (!days.has(s.thu)) days.set(s.thu, { periods: new Set(), campuses: new Set() });
+          if (!days.has(s.thu)) days.set(s.thu, { periods: new Set() });
           const day = days.get(s.thu);
           for (let p = s.startPeriod; p <= s.endPeriod; p++) day.periods.add(p);
-          for (const campus of String(g.campus || g.co_so || "").split(/,\s*/).filter(Boolean)) day.campuses.add(campus);
         }
       }
     }
     if (!weeks.size) return 100;
-    const sums = { early: 0, late: 0, weekend: 0, campusSwitch: 0, daysOnCampus: 0, daysOff: 0 };
-    const maxs = { early: 0, late: 0, weekend: 0, campusSwitch: 0, daysOnCampus: 0, daysOff: 0 };
+    const sums = { avoidPeriods: 0, weekend: 0, daysOnCampus: 0, daysOff: 0 };
+    const maxs = { avoidPeriods: 0, weekend: 0, daysOnCampus: 0, daysOff: 0 };
+    const avoidPeriodSet = new Set(c.soft.avoidPeriods || []);
     const preferDaysOff = c.soft.preferDaysOff || [];
     for (const days of weeks.values()) {
-      let early = 0, late = 0, weekend = 0, campusSwitch = 0, daysOff = 0;
+      let avoidPeriods = 0, weekend = 0, daysOff = 0;
       const daysOnCampus = days.size;
       for (const [thu, day] of days) {
-        for (const p of day.periods) { if (p <= 2) early++; if (p >= 13) late++; }
+        if (avoidPeriodSet.size) {
+          for (const p of day.periods) if (avoidPeriodSet.has(p)) avoidPeriods++;
+        }
         if (thu >= 7) weekend++;
-        if (day.campuses.size > 1) campusSwitch += day.campuses.size - 1;
         if (preferDaysOff.includes(thu)) daysOff++;
       }
-      const cur = { early, late, weekend, campusSwitch, daysOnCampus, daysOff };
+      const cur = { avoidPeriods, weekend, daysOnCampus, daysOff };
       for (const key of MONOTONIC_KEYS) {
         sums[key] += cur[key];
         if (cur[key] > maxs[key]) maxs[key] = cur[key];
@@ -667,7 +673,8 @@
       const w = Math.max(0, Number(weights[key]) || 0);
       if (w <= 0) continue;
       const value = 0.75 * (sums[key] / T) + 0.25 * maxs[key];
-      const norm = Math.min(1, Math.max(0, value / CRITERION_CAPS[key]));
+      const cap = key === "avoidPeriods" ? Math.max(1, avoidPeriodSet.size * 6) : CRITERION_CAPS[key];
+      const norm = Math.min(1, Math.max(0, value / cap));
       minPenalty += 100 * (w / totalWeight) * norm;
     }
     return 100 - minPenalty;
@@ -863,6 +870,7 @@
         ...base.soft,
         ...s,
         weights: { ...base.soft.weights, ...(s.weights || {}) },
+        avoidPeriods: [...(s.avoidPeriods || [])],
         preferDaysOff: [...(s.preferDaysOff || [])],
         preferLecturers: [...(s.preferLecturers || [])]
       }

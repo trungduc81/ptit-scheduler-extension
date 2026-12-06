@@ -58,10 +58,11 @@
     $('addHardFilterBtn').click();
     assertions.hardFilterAdded=$('activeFilterTags').textContent.includes('Nghỉ Chủ nhật');
 
-    $('softFilterType').value='early';
+    $('softFilterType').value='avoidPeriods';
     $('softFilterType').dispatchEvent(new Event('change'));
+    $('softFilterSelect').value='1';
     $('addSoftFilterBtn').click();
-    assertions.softFilterAdded=$('activeFilterTags').textContent.includes('Tránh tiết sớm');
+    assertions.softFilterAdded=$('activeFilterTags').textContent.includes('Tránh tiết: 1');
 
     $('applyFilterBtn').click();
     await wait(()=>$('planInfo').textContent.includes('Phương án 1/'));

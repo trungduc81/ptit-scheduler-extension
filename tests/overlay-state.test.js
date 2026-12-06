@@ -38,7 +38,7 @@ test("syncSoftWeights maps softPriorityOrder to PRIORITY_WEIGHTS", () => {
   UI.syncSoftWeights(c, ["gaps", "daysOnCampus"]);
   assert.equal(c.soft.weights.gaps, 8);
   assert.equal(c.soft.weights.daysOnCampus, 6);
-  assert.equal(c.soft.weights.early, 0);
+  assert.equal(c.soft.weights.avoidPeriods, 0);
 });
 
 test("buildDataStatusBanner emphasizes stale data when onlyAvailable is enabled and reports failedPages", () => {

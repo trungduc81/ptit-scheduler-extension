@@ -24,6 +24,7 @@ function instance(count, groups) {
 function randomConstraints() {
   const c = C.defaultConstraints();
   for (const k of Object.keys(c.soft.weights)) c.soft.weights[k] = rand(10);
+  c.soft.avoidPeriods = [1 + rand(3), 12 + rand(3)];
   c.soft.preferDaysOff = [2 + rand(7)];
   c.soft.preferLecturers = [["Lan", "Hung", "Thuy"][rand(3)]];
   return c;
@@ -54,8 +55,9 @@ test("200 seeded small instances with all 8 criteria & random weights match brut
 test("branch-and-bound prunes branches on larger dataset", () => {
   const courses = instance(6, 5);
   const c = C.defaultConstraints();
+  c.soft.avoidPeriods = [1, 2];
   c.soft.weights.weekend = 8;
-  c.soft.weights.early = 6;
+  c.soft.weights.avoidPeriods = 6;
   c.soft.weights.daysOnCampus = 5;
   const result = C.solve(courses, c, { k: 5, timeBudgetMs: 3000 });
   assert.ok(result.stats.pruned > 0, "Expected branch-and-bound/forward-checking to prune nodes");

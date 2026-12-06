@@ -27,7 +27,7 @@
   let currentPlanIndex = 0;
   let currentWeeks = [];
   let constraintsState = Core.defaultConstraints();
-  let softPriorityOrder = ["campusSwitch", "weekend", "gaps"];
+  let softPriorityOrder = ["weekend", "gaps"];
   let courseCatalog = [], undoStates = [], stateVersion = 0, solveController;
   let dataFetchedAt = 0, partialData = false;
   let isCollapsed = false;
@@ -550,10 +550,8 @@
                   <select id="softFilterType" aria-label="Loại lọc mềm">
                     <option value="gaps">Ít tiết trống giữa buổi</option>
                     <option value="weekend">Nghỉ cuối tuần (T7, CN)</option>
-                    <option value="early">Tránh tiết sớm (tiết 1–2)</option>
-                    <option value="late">Tránh tiết muộn (tiết 13–14)</option>
-                    <option value="campusSwitch">Không đổi cơ sở trong ngày</option>
                     <option value="daysOnCampus">Học ít ngày nhất trong tuần</option>
+                    <option value="avoidPeriods">Tránh tiết...</option>
                     <option value="preferDaysOff">Ưu tiên nghỉ thứ...</option>
                     <option value="preferLecturers">Ưu tiên giảng viên...</option>
                   </select>
@@ -663,7 +661,7 @@
   // 3. QUẢN LÝ LỌC CỨNG & LỌC MỀM CỤC BỘ
   // =========================================================
   const weightLabels = {
-    early: "Tránh tiết sớm", late: "Tránh tiết muộn", weekend: "Nghỉ cuối tuần", campusSwitch: "Không đổi cơ sở",
+    avoidPeriods: "Tránh tiết", weekend: "Nghỉ cuối tuần",
     gaps: "Ít tiết trống", daysOnCampus: "Học ít ngày", preferredLecturer: "Giảng viên ưu tiên", daysOff: "Ngày muốn nghỉ"
   };
 
@@ -714,6 +712,17 @@
     }
   }
 
+  function populatePeriodSelect(selectEl) {
+    selectEl.replaceChildren();
+    for (let p = 1; p <= 14; p++) {
+      const h = periodToHour(p);
+      const opt = document.createElement("option");
+      opt.value = String(p);
+      opt.textContent = h != null ? `Tiết ${p} (${h}h)` : `Tiết ${p}`;
+      selectEl.appendChild(opt);
+    }
+  }
+
   function refreshSoftBuilderInput() {
     const type = $("softFilterType").value;
     const row = $("softBuilderRow");
@@ -724,6 +733,11 @@
       select.hidden = false;
       textInput.hidden = true;
       populateDaySelect(select);
+    } else if (type === "avoidPeriods") {
+      row.classList.remove("no-value");
+      select.hidden = false;
+      textInput.hidden = true;
+      populatePeriodSelect(select);
     } else if (type === "preferLecturers") {
       row.classList.remove("no-value");
       select.hidden = true;
@@ -783,6 +797,16 @@
       saveUndo();
       if (!constraintsState.soft.preferDaysOff.includes(day)) constraintsState.soft.preferDaysOff.push(day);
       if (!softPriorityOrder.includes("daysOff")) softPriorityOrder.push("daysOff");
+    } else if (type === "avoidPeriods") {
+      const period = Number($("softFilterSelect").value);
+      if (!Number.isInteger(period) || period < 1 || period > 14) return;
+      saveUndo();
+      if (!Array.isArray(constraintsState.soft.avoidPeriods)) constraintsState.soft.avoidPeriods = [];
+      if (!constraintsState.soft.avoidPeriods.includes(period)) {
+        constraintsState.soft.avoidPeriods.push(period);
+        constraintsState.soft.avoidPeriods.sort((a, b) => a - b);
+      }
+      if (!softPriorityOrder.includes("avoidPeriods")) softPriorityOrder.push("avoidPeriods");
     } else if (type === "preferLecturers") {
       const raw = $("softFilterText").value.trim();
       if (!raw) return;
@@ -957,6 +981,10 @@
   }
 
   function softTagText(key, idx) {
+    if (key === "avoidPeriods") {
+      const periods = constraintsState.soft.avoidPeriods || [];
+      return periods.length ? `#${idx + 1} Tránh tiết: ${periods.join(", ")}` : `#${idx + 1} ${weightLabels[key]}`;
+    }
     if (key === "daysOff") {
       const days = (constraintsState.soft.preferDaysOff || []).map((d) => (d === 8 ? "Chủ nhật" : `Thứ ${d}`));
       return days.length ? `#${idx + 1} Ưu tiên nghỉ: ${days.join(", ")}` : `#${idx + 1} ${weightLabels[key]}`;
@@ -1053,6 +1081,7 @@
       delBtn.addEventListener("click", () => {
         saveUndo();
         softPriorityOrder = softPriorityOrder.filter((k) => k !== key);
+        if (key === "avoidPeriods") constraintsState.soft.avoidPeriods = [];
         if (key === "daysOff") constraintsState.soft.preferDaysOff = [];
         if (key === "preferredLecturer") constraintsState.soft.preferLecturers = [];
         syncSoftWeightsFromOrder();
