@@ -43,7 +43,7 @@ const CASES = [
   ["tránh tiết muộn", [{ op: "enableSoft", key: "late" }]],
   ["tranh hoc toi", [{ op: "enableSoft", key: "late" }]],
   ["không học buổi sáng thứ 2", [{ op: "addHard", key: "forbiddenPeriods", value: { day: 2, from: 1, to: 5 } }]],
-  ["cấm buổi chiều thứ 4", [{ op: "addHard", key: "forbiddenPeriods", value: { day: 4, from: 6, to: 12 } }]],
+  ["cấm buổi chiều thứ 4", [{ op: "addHard", key: "forbiddenPeriods", value: { day: 4, from: 7, to: 12 } }]],
 
   // Campus
   ["chỉ học cơ sở Hà Đông", [{ op: "addHard", key: "campuses", value: "Hà Đông" }]],

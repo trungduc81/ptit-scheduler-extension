@@ -342,9 +342,9 @@
     if (/(buoi chieu|khong hoc chieu|ko hoc chieu|cam chieu)/.test(norm) && isHardMarker(norm)) {
       const days = extractDays(norm);
       if (days.length) {
-        for (const d of days) ops.push({ op: "addHard", key: "forbiddenPeriods", value: { day: d, from: 6, to: 12 } });
+        for (const d of days) ops.push({ op: "addHard", key: "forbiddenPeriods", value: { day: d, from: 7, to: 12 } });
       } else {
-        ops.push({ op: "addHard", key: "forbiddenPeriods", value: { day: null, from: 6, to: 12 } });
+        ops.push({ op: "addHard", key: "forbiddenPeriods", value: { day: null, from: 7, to: 12 } });
       }
       return;
     }

@@ -18,22 +18,22 @@
     8: "Chủ nhật"
   };
 
-  // Khung giờ chuẩn PTIT Hà Nội: Tiết 1–5 (7h–11h), nghỉ trưa 12h, Tiết 6–14 (13h–21h)
+  // Khung giờ PTIT: Tiết 1 = 7h, ..., Tiết 5 = 11h, Tiết 6 = 12h–13h (nghỉ trưa), Tiết 7 = 13h–14h, ..., Tiết 14 = 20h–21h
   const PERIOD_TIMES = {
     1: { start: [7, 0], end: [7, 50] },
     2: { start: [8, 0], end: [8, 50] },
     3: { start: [9, 0], end: [9, 50] },
     4: { start: [10, 0], end: [10, 50] },
     5: { start: [11, 0], end: [11, 50] },
-    6: { start: [13, 0], end: [13, 50] },
-    7: { start: [14, 0], end: [14, 50] },
-    8: { start: [15, 0], end: [15, 50] },
-    9: { start: [16, 0], end: [16, 50] },
-    10: { start: [17, 0], end: [17, 50] },
-    11: { start: [18, 0], end: [18, 50] },
-    12: { start: [19, 0], end: [19, 50] },
-    13: { start: [20, 0], end: [20, 50] },
-    14: { start: [21, 0], end: [21, 50] }
+    6: { start: [12, 0], end: [12, 50] },
+    7: { start: [13, 0], end: [13, 50] },
+    8: { start: [14, 0], end: [14, 50] },
+    9: { start: [15, 0], end: [15, 50] },
+    10: { start: [16, 0], end: [16, 50] },
+    11: { start: [17, 0], end: [17, 50] },
+    12: { start: [18, 0], end: [18, 50] },
+    13: { start: [19, 0], end: [19, 50] },
+    14: { start: [20, 0], end: [20, 50] }
   };
 
   function parseVnDate(value) {

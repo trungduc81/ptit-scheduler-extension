@@ -76,3 +76,11 @@ test("builds weekly ranges and only shows sessions active in the selected week",
     false
   );
 });
+
+test("PERIOD_TIMES maps period 1 to 7h, period 6 to 12h (lunch), period 7 to 13h, period 14 to 20h", () => {
+  assert.deepEqual(Core.PERIOD_TIMES[1].start, [7, 0]);
+  assert.deepEqual(Core.PERIOD_TIMES[5].start, [11, 0]);
+  assert.deepEqual(Core.PERIOD_TIMES[6].start, [12, 0]);
+  assert.deepEqual(Core.PERIOD_TIMES[7].start, [13, 0]);
+  assert.deepEqual(Core.PERIOD_TIMES[14].start, [20, 0]);
+});

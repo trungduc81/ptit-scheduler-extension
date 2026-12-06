@@ -14,7 +14,7 @@
     PERIOD_TIMES
   } = Core;
 
-  const MATRIX_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+  const MATRIX_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
   const WEEKS_PER_BAND = 10;
   const PRIORITY_WEIGHTS = [8, 6, 4.5, 3, 2, 1.5, 1, 0.5];
 
@@ -1261,7 +1261,7 @@
   setInterval(updateDataStatus, 30000);
 
   // =========================================================
-  // 4. RENDER MA TRẬN 10 TUẦN/HÀNG (TIẾT 1–5: 7h–11h, TIẾT 6–14: 13h–21h)
+  // 4. RENDER MA TRẬN 10 TUẦN/HÀNG (TIẾT 1–5: 7h–11h, TIẾT 6: 12h nghỉ trưa, TIẾT 7–14: 13h–20h)
   // =========================================================
   function formatShortDate(timestamp) {
     const date = new Date(timestamp);

@@ -160,11 +160,11 @@ total     = 100 - sum(penalty_i)          (luôn nằm trong [0, 100], không ch
 * Hàm `findFilterSectionAnchor()` tìm khối chữ `ĐIỀU KIỆN LỌC`, dùng `isHorizontalContainer()` để leo thoát khỏi mọi container `flex-row` / multi-column `grid`, rồi chèn `#ptit-scheduler-host` ngay phía **trên** khối `ĐIỀU KIỆN LỌC` (tự gắn lại qua `MutationObserver` khi Next.js re-render).
 
 ### 5.2. Ma trận TKB 20 tuần & Quy đổi giờ PTIT Hà Nội
-* Cố định **2 hàng × 10 tuần/hàng** (Tuần 1–10 và Tuần 11–20), cột trái là giờ thực tế `7..21`, hàng ngang đỏ là Thứ `2..8`.
+* Cố định **2 hàng × 10 tuần/hàng** (Tuần 1–10 và Tuần 11–20), cột trái là giờ thực tế `7..20`, hàng ngang đỏ là Thứ `2..8`.
 * Quy đổi tiết → giờ trong `PERIOD_TIMES`:
   * **Tiết 1–5:** `7h, 8h, 9h, 10h, 11h`.
-  * **Hàng `12`:** Nghỉ trưa (`lunch-row`).
-  * **Tiết 6–14:** `13h, 14h, 15h, 16h, 17h, 18h, 19h, 20h, 21h`.
+  * **Tiết 6 (hàng `12`):** `12h–13h` nghỉ trưa (`lunch-row`, vẫn hiển thị trong ma trận).
+  * **Tiết 7–14:** `13h, 14h, 15h, 16h, 17h, 18h, 19h, 20h`.
 * Ô hợp lệ (1 lớp) tô xanh lá (`v`), ô trùng (≥2 lớp) tô đỏ (`x`), di chuột hiện tooltip đầy đủ môn/nhóm/tổ/phòng/giờ/giảng viên.
 
 ### 5.3. Hai chế độ hoạt động tách biệt & Thẻ tag 2 nấc `×`
