@@ -62,16 +62,32 @@
       .trim();
   }
 
+  function isUnscheduledText(text) {
+    const norm = normalizeText(text);
+    if (!norm) return true;
+    if (/^(chua xep lich|chua co lich|chua co lich co dinh|chua xac dinh|khong co lich|tu hoc|theo ke hoach|lien he giang vien|khong xep lich|tbd|n a)$/.test(norm)) {
+      return true;
+    }
+    return /(chua xep lich|chua co lich)/.test(norm) && !/\b(thu|tiet)\b/.test(norm);
+  }
+
   /** @typedef {{thu:number,startPeriod:number,endPeriod:number,startDate:number|null,endDate:number|null,weeks:number[],termStart:number|null,dates:number[],known:boolean}} Session */
   function parseTkbString(tkbStr, termStart = null) {
-    if (!tkbStr) return { sessions: [], lecturers: "Chưa rõ", complete: false };
+    if (!tkbStr || !String(tkbStr).trim()) {
+      return { sessions: [], lecturers: "Chưa rõ", complete: true, unscheduled: true, unparsedLines: [], reason: "" };
+    }
 
     const parts = String(tkbStr)
       .split(/<hr\b[^>]*>|<br\s*\/?>|\r?\n/i)
       .map(stripHtml)
       .filter(Boolean);
+    if (!parts.length) {
+      return { sessions: [], lecturers: "Chưa rõ", complete: true, unscheduled: true, unparsedLines: [], reason: "" };
+    }
+
     const sessions = [];
     const lecturerSet = new Set();
+    const unparsedLines = [];
     let complete = true;
 
     for (const part of parts) {
@@ -81,37 +97,71 @@
       const lecturerMatch = part.match(/(?:GV|Giảng\s*viên)\s+([^,<]+)/i);
 
       if (lecturerMatch?.[1]?.trim()) lecturerSet.add(lecturerMatch[1].trim());
-      if (!dayMatch || !periodMatch) { complete = false; continue; }
+      if (!dayMatch || !periodMatch) {
+        unparsedLines.push(part);
+        complete = false;
+        continue;
+      }
 
       const day = dayMatch[1] ? Number(dayMatch[1]) : 8;
       const startPeriod = Number(periodMatch[1]);
       const endPeriod = Number(periodMatch[2]);
-      if (day < 2 || day > 8 || startPeriod < 1 || endPeriod < startPeriod || endPeriod > 14) { complete = false; continue; }
+      if (day < 2 || day > 8 || startPeriod < 1 || endPeriod < startPeriod || endPeriod > 14) {
+        unparsedLines.push(part);
+        complete = false;
+        continue;
+      }
 
       const startDate = dates ? parseVnDate(dates[0]) : null;
       const endDate = dates ? parseVnDate(dates[1] || dates[0]) : null;
       const weekMatch = part.match(/tuần\s*:?\s*([\d,\s\-–]+)/i);
+      let badWeek = false;
       const explicitWeeks = weekMatch ? weekMatch[1].trim().split(/\s*,\s*/).flatMap((range) => {
         const [from, to = from] = range.split(/[-–]/).map(Number);
-        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from || to > 104) { complete = false; return []; }
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from || to > 104) {
+          badWeek = true;
+          complete = false;
+          return [];
+        }
         return Array.from({ length: to - from + 1 }, (_, i) => from + i - 1);
       }) : null;
+      if (badWeek) unparsedLines.push(part);
 
       sessions.push({
         thu: day,
         startPeriod,
         endPeriod,
-        startDate, endDate, explicitWeeks
+        startDate, endDate, explicitWeeks,
+        _rawPart: part
       });
+    }
+
+    const lecturers = lecturerSet.size ? Array.from(lecturerSet).join(", ") : "Chưa rõ";
+    // Empty/explicitly-unscheduled TKB with zero parsed sessions is a valid unscheduled class (mask = 0n)
+    if (sessions.length === 0 && unparsedLines.length > 0 && unparsedLines.every(isUnscheduledText)) {
+      return { sessions: [], lecturers, complete: true, unscheduled: true, unparsedLines: [], reason: "" };
     }
 
     const starts = sessions.map(s => s.startDate).filter(Number.isFinite);
     const origin = Number.isFinite(termStart) ? startOfWeek(termStart) : starts.length ? startOfWeek(Math.min(...starts)) : null;
-    sessions.forEach(s => Object.assign(s, exactSession(s, origin)));
+    for (const s of sessions) {
+      Object.assign(s, exactSession(s, origin));
+      if (!s.known || s.dates.length === 0) {
+        if (s._rawPart && !unparsedLines.includes(s._rawPart)) unparsedLines.push(s._rawPart);
+      }
+      delete s._rawPart;
+    }
+    const isComplete = complete && unparsedLines.length === 0 && sessions.length > 0 && sessions.every(s => s.known && s.dates.length > 0);
+    const reason = isComplete
+      ? ""
+      : (unparsedLines.length ? `Không đọc được TKB: ${unparsedLines.join(" | ")}` : "Thiếu ngày học hợp lệ trong TKB");
     return {
       sessions,
-      complete: complete && sessions.length > 0 && sessions.every(s => s.known && s.dates.length > 0),
-      lecturers: lecturerSet.size ? Array.from(lecturerSet).join(", ") : "Chưa rõ"
+      complete: isComplete,
+      unscheduled: false,
+      unparsedLines,
+      reason,
+      lecturers
     };
   }
 
@@ -215,7 +265,7 @@
     }).filter(r => r.confidence >= 0.45).sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name));
   }
 
-  function normalizeCourses(records) {
+  function normalizeCourses(records, meta = {}) {
     const parsed = records.map(row => ({ row, parsed: parseTkbString(row.tkb) }));
     const dates = parsed.flatMap(p => p.parsed.sessions.map(s => s.startDate)).filter(Number.isFinite);
     const termStart = dates.length ? startOfWeek(Math.min(...dates)) : null;
@@ -230,6 +280,8 @@
         sessions: result.sessions, parsedSessions: result.sessions,
         mask: sessionMask(result.sessions, termStart), termStart,
         complete: result.complete,
+        unscheduled: Boolean(result.unscheduled),
+        incompleteReason: result.reason || "",
         sourceIds: [[courseId, groupId, subGroupId].join("|")]
       };
       if (!courses.has(courseId)) courses.set(courseId, { courseId, name: row.ten_mon || courseId, groups: [] });
@@ -240,9 +292,19 @@
         existing.sessions.push(...group.sessions);
         existing.mask |= group.mask;
         existing.complete &&= group.complete;
+        existing.unscheduled = existing.unscheduled && group.unscheduled && existing.sessions.length === 0;
+        if (!group.complete && group.incompleteReason && !existing.incompleteReason) {
+          existing.incompleteReason = group.incompleteReason;
+        }
         existing.lecturers = [...new Set([...existing.lecturers, ...group.lecturers])];
       } else groups.push(group);
     }
+    const report = {
+      excluded: [],
+      unscheduled: [],
+      partial: Boolean(meta?.partial),
+      failedPages: Array.isArray(meta?.failedPages) ? meta.failedPages.slice() : []
+    };
     for (const course of courses.values()) {
       const choices = [];
       for (const group of course.groups) {
@@ -253,6 +315,8 @@
           const sessions = [...lecture.sessions, ...group.sessions];
           choices.push({ ...group, sessions, parsedSessions: sessions, mask: lecture.mask | group.mask,
             complete: group.complete && lecture.complete,
+            unscheduled: Boolean(group.unscheduled && lecture.unscheduled && sessions.length === 0),
+            incompleteReason: [lecture.incompleteReason, group.incompleteReason].filter(Boolean).join("; "),
             lecturers: [...new Set([...lecture.lecturers, ...group.lecturers])],
             seatsLeft: group.seatsLeft == null || lecture.seatsLeft == null ? null : Math.min(group.seatsLeft, lecture.seatsLeft),
             sourceIds: [lecture.id, group.id], campus: [...new Set([lecture.campus, group.campus])].filter(Boolean).join(", "),
@@ -267,8 +331,30 @@
         choice.parsedSessions = choice.sessions;
       }
       course.groups = choices.sort((a, b) => a.id.localeCompare(b.id));
+      for (const g of course.groups) {
+        if (!g.complete) {
+          report.excluded.push({
+            id: g.id,
+            courseId: course.courseId,
+            courseName: course.name,
+            groupId: g.groupId,
+            subGroupId: g.subGroupId,
+            reason: g.incompleteReason || "Thiếu hoặc lỗi dữ liệu TKB"
+          });
+        } else if (g.unscheduled) {
+          report.unscheduled.push({
+            id: g.id,
+            courseId: course.courseId,
+            courseName: course.name,
+            groupId: g.groupId,
+            subGroupId: g.subGroupId
+          });
+        }
+      }
     }
-    return [...courses.values()].sort((a, b) => a.courseId.localeCompare(b.courseId));
+    const list = [...courses.values()].sort((a, b) => a.courseId.localeCompare(b.courseId));
+    list.report = report;
+    return list;
   }
 
 
@@ -586,7 +672,12 @@
     const hasDayLimits = Boolean(hard.maxPeriodsPerDay || hard.maxConsecutivePeriods);
     const k = Math.max(1, options.k || 10), minDiff = Math.max(0, options.minDiff ?? 2);
     const top = topPlans(k, minDiff);
-    const incomplete = courses.some(c => c.groups.some(g => !g.complete));
+    const excludedGroups = courses.reduce((sum, c) => sum + c.groups.filter(g => !g.complete).length, 0);
+    const metaPartial = Boolean(options.partial || courses.report?.partial || (courses.report?.failedPages?.length > 0));
+    const dataComplete = excludedGroups === 0 && !metaPartial;
+    const incomplete = !dataComplete;
+    stats.excludedGroups = excludedGroups;
+    stats.dataComplete = dataComplete;
     const scoringWeeks = Number.isFinite(options.scoringWeeks) && options.scoringWeeks >= 1
       ? Math.round(options.scoringWeeks)
       : computeScoringWeeks(courses);
@@ -666,11 +757,20 @@
       yield* visit(initialDomains, [], 0n);
     }
     stats.ms = elapsedCompute();
-    stats.exact = !stopped && !incomplete;
+    stats.exact = !stopped && dataComplete;
     stats.cancelled = Boolean(options.signal?.aborted);
     const schedules = top.sorted().map((p, id) => ({ ...p, id }));
-    return { status: stats.exact ? (schedules.length ? "ok" : "no_solution") : "timeout", schedules, stats,
-      incompleteData: incomplete, scoringWeeks };
+    const provenOverIncompleteData = !stopped && schedules.length === 0 && !dataComplete;
+    return {
+      status: stats.exact ? (schedules.length ? "ok" : "no_solution") : "timeout",
+      schedules,
+      stats,
+      incompleteData: incomplete,
+      dataComplete,
+      excludedGroups,
+      provenOverIncompleteData,
+      scoringWeeks
+    };
   }
 
   function solve(courses, constraints = {}, options = {}) {

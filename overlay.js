@@ -353,6 +353,40 @@
       }
       .soft-chip button:disabled { opacity: 0.3; cursor: not-allowed; }
       .soft-chip button:hover:not(:disabled) { opacity: 0.7; }
+
+      .data-report-banner {
+        margin-top: 8px;
+        border: 1px solid #fcc419;
+        background: #fff9db;
+        color: #92400e;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font-size: 12px;
+      }
+      .data-report-banner summary {
+        cursor: pointer;
+        font-weight: 600;
+        list-style: none;
+      }
+      .data-report-list {
+        margin: 6px 0 0;
+        padding-left: 16px;
+        max-height: 150px;
+        overflow-y: auto;
+        font-size: 11.5px;
+      }
+      .data-report-list li { margin-bottom: 2px; }
+      .unscheduled-tag {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        color: #495057;
+        background: #f1f3f5;
+        border: 1px solid #dee2e6;
+      }
     </style>
 
     <div id="inlineShell">
@@ -381,6 +415,10 @@
         <div id="selectedDetails" class="summary-list"></div>
 
         <div id="dataStatus" class="status-bar" role="status"></div>
+        <details id="dataReportBanner" class="data-report-banner" hidden>
+          <summary id="dataReportSummary"></summary>
+          <ul id="dataReportList" class="data-report-list"></ul>
+        </details>
         <div id="tableStatus" class="status-bar" role="status"></div>
 
         <details class="tools-drawer" open>
@@ -932,12 +970,48 @@
     markFilterDirty();
   };
 
+  function renderDataReportBanner(report) {
+    const banner = $("dataReportBanner");
+    const summary = $("dataReportSummary");
+    const list = $("dataReportList");
+    if (!banner || !summary || !list) return;
+    list.replaceChildren();
+    const excluded = report?.excluded || [];
+    const failedPages = report?.failedPages || [];
+    const partial = Boolean(report?.partial || failedPages.length > 0);
+    if (!excluded.length && !partial) {
+      banner.hidden = true;
+      return;
+    }
+    const parts = [];
+    if (excluded.length) parts.push(`Bỏ qua ${excluded.length} lớp lỗi/thiếu ngày TKB`);
+    if (failedPages.length) parts.push(`Lỗi tải ${failedPages.length} trang (${failedPages.join(", ")})`);
+    else if (partial) parts.push("Dữ liệu chưa tải đủ trang");
+    summary.textContent = `Cảnh báo dữ liệu: ${parts.join(" · ")} (bấm để xem chi tiết)`;
+    for (const item of excluded) {
+      const li = document.createElement("li");
+      const groupCode = `${item.courseId} - Nhóm ${item.groupId}${item.subGroupId ? ` (Tổ ${item.subGroupId})` : ""}`;
+      li.textContent = `${groupCode}: ${item.reason}`;
+      list.appendChild(li);
+    }
+    if (failedPages.length) {
+      const li = document.createElement("li");
+      li.textContent = `Các trang tải thất bại: ${failedPages.join(", ")}. Hãy tìm kiếm lại trên trang ĐKMH để tải đủ.`;
+      list.appendChild(li);
+    }
+    banner.hidden = false;
+  }
+
   function loadCoursesIntoState(payload) {
     if (!Core.validateCoursePayload(payload)) return;
     dataFetchedAt = payload.fetchedAt || payload.updatedAt || 0;
     partialData = Boolean(payload.partial);
     updateDataStatus();
-    courseCatalog = Core.normalizeCourses(payload.ds_nhom_to);
+    courseCatalog = Core.normalizeCourses(payload.ds_nhom_to, {
+      partial: payload.partial,
+      failedPages: payload.failedPages
+    });
+    renderDataReportBanner(courseCatalog.report);
     const termStart = courseCatalog.flatMap((c) => c.groups).find((g) => Number.isFinite(g.termStart))?.termStart;
     rawNhomTo = payload.ds_nhom_to.map((item) => {
       const parsed = parseTkbString(item.tkb, termStart);
@@ -1127,6 +1201,13 @@
       lecturer.className = "gv-tag";
       lecturer.textContent = lecText;
       row.appendChild(lecturer);
+      if (group.unscheduled) {
+        const badge = document.createElement("span");
+        badge.className = "unscheduled-tag";
+        badge.textContent = "Chưa có lịch cố định";
+        badge.title = "Môn/lớp chưa có lịch học cố định trên ĐKMH (không xung đột giờ với môn khác)";
+        row.appendChild(badge);
+      }
       details.appendChild(row);
     }
   }
@@ -1214,7 +1295,9 @@
     $("filterHint").textContent = "Đang lọc…";
     const courses = courseCatalog.filter((c) => taggedCodes.includes(c.courseId));
     const solveConstraints = { ...constraintsState, hard: { ...constraintsState.hard, mustInclude: taggedCodes, pinnedGroups: activePinnedIds } };
-    const result = await Core.solveAsync(courses, solveConstraints, { k: 10, signal: solveController.signal, yieldEvery: 500, timeBudgetMs: 1500 });
+    const result = await Core.solveAsync(courses, solveConstraints, {
+      k: 10, signal: solveController.signal, yieldEvery: 500, timeBudgetMs: 1500, partial: partialData
+    });
     if (version !== stateVersion) return;
 
     validSchedules = result.schedules.map((item) => ({
@@ -1224,16 +1307,25 @@
     currentPlanIndex = 0;
 
     if (validSchedules.length) {
-      $("filterHint").textContent = `Đã tìm thấy ${validSchedules.length} phương án`;
+      $("filterHint").textContent = result.dataComplete
+        ? `Đã tìm thấy ${validSchedules.length} phương án`
+        : `Tìm thấy ${validSchedules.length} phương án (dữ liệu thiếu ${result.excludedGroups || 0} lớp)`;
       renderSchedule(0);
       return;
     }
 
     $("filterHint").textContent = "Không tìm thấy lịch thỏa điều kiện";
     renderMatrix([]);
-    $("planInfo").textContent = partialData || result.incompleteData
-      ? "Chưa tìm được lịch; dữ liệu chưa đầy đủ."
-      : result.status === "no_solution" ? "Không có lịch thỏa các ràng buộc lọc." : "Chưa tìm được lịch trong thời gian cho phép.";
+    if (result.provenOverIncompleteData || partialData || result.incompleteData) {
+      const skipped = result.excludedGroups || 0;
+      $("planInfo").textContent = skipped > 0
+        ? `Chưa tìm được lịch trên dữ liệu hiện có (đã bỏ qua ${skipped} lớp lỗi/thiếu ngày TKB).`
+        : "Chưa tìm được lịch; dữ liệu chưa đầy đủ trang.";
+    } else {
+      $("planInfo").textContent = result.status === "no_solution"
+        ? "Không có lịch thỏa các ràng buộc lọc."
+        : "Chưa tìm được lịch trong thời gian cho phép.";
+    }
     renderDetailsList([]);
   }
 

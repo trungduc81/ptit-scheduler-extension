@@ -44,3 +44,46 @@ test("strict dates, four digit year, missing lecturer and multi-session masks", 
   assert.equal(C.sessionMask(parsed.sessions, origin),
     parsed.sessions.reduce((mask, s) => mask | C.sessionMask([s], origin), 0n));
 });
+
+test("empty or explicitly unscheduled tkb is a valid unscheduled class with mask 0n", () => {
+  const courses = C.normalizeCourses([
+    { ma_mon: "DA01", ten_mon: "Đồ án tốt nghiệp", nhom_to: "01", sl_cl: 10, tkb: "" },
+    { ma_mon: "TT01", ten_mon: "Thực tập cơ sở", nhom_to: "01", sl_cl: 5, tkb: "Chưa xếp lịch" },
+    { ma_mon: "INT1", ten_mon: "Lập trình", nhom_to: "01", sl_cl: 5, tkb: "Thứ 2, tiết 1->2, 11/01/27 đến 25/01/27" }
+  ]);
+  assert.equal(courses.report.excluded.length, 0);
+  assert.equal(courses.report.unscheduled.length, 2);
+  const da = courses.find(c => c.courseId === "DA01").groups[0];
+  const tt = courses.find(c => c.courseId === "TT01").groups[0];
+  assert.equal(da.complete, true);
+  assert.equal(da.unscheduled, true);
+  assert.equal(da.mask, 0n);
+  assert.equal(tt.complete, true);
+  assert.equal(tt.unscheduled, true);
+  assert.equal(tt.mask, 0n);
+
+  const res = C.solve(courses, C.defaultConstraints());
+  assert.equal(res.status, "ok");
+  assert.equal(res.dataComplete, true);
+  assert.equal(res.excludedGroups, 0);
+  assert.equal(res.schedules.length, 1);
+  assert.equal(res.schedules[0].plan.length, 3);
+});
+
+test("incomplete tkb records excluded reason and marks provenOverIncompleteData", () => {
+  const courses = C.normalizeCourses([
+    { ma_mon: "BAD1", ten_mon: "Môn lỗi", nhom_to: "01", sl_cl: 5, tkb: "Thứ 2, tiết 1->2, 11/01/27<hr>Dòng lỗi ABC" },
+    { ma_mon: "OK1", ten_mon: "Môn đúng", nhom_to: "01", sl_cl: 5, tkb: "Thứ 3, tiết 3->4, 12/01/27" }
+  ], { partial: true, failedPages: [3] });
+  assert.equal(courses.report.excluded.length, 1);
+  assert.equal(courses.report.excluded[0].courseId, "BAD1");
+  assert.match(courses.report.excluded[0].reason, /Dòng lỗi ABC/);
+  assert.equal(courses.report.partial, true);
+  assert.deepEqual(courses.report.failedPages, [3]);
+
+  const res = C.solve(courses, C.defaultConstraints());
+  assert.equal(res.dataComplete, false);
+  assert.equal(res.excludedGroups, 1);
+  assert.equal(res.stats.excludedGroups, 1);
+  assert.equal(res.provenOverIncompleteData, true);
+});

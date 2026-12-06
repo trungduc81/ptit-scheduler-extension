@@ -19,3 +19,13 @@
   The exact solver must report incomplete input, not prove infeasibility from it.
 - Existing period times are unverified inherited defaults; calendar output must
   require a matching campus configuration or use all-day events.
+- Unscheduled courses (v3.4.0): No real PTIT API capture of unscheduled courses
+  (e.g. capstone project, internship, physical education without fixed slot) was
+  provided. We assume that a row whose `tkb` is empty/whitespace/HTML-only or
+  contains only explicit unscheduled phrases ("Chưa xếp lịch", "Chưa có lịch",
+  "Chưa xác định", "Tự học", "Theo kế hoạch", "Liên hệ giảng viên") with zero
+  parsed sessions is a valid unscheduled class (`complete: true`, `unscheduled: true`,
+  `mask: 0n`). By contrast, a `tkb` that mixes parsed sessions with an unparsed
+  line (e.g. `"Thứ 2, tiết 1->2, 11/01/27<hr>Lịch thực hành chưa xác định"`) or has
+  malformed dates/periods remains `complete: false` and is reported in
+  `courses.report.excluded`. Must be verified against real PTIT API responses.
