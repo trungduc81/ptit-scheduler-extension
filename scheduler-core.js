@@ -230,22 +230,54 @@
       .replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
   }
 
+  function sanitizeCoursePayload(payload) {
+    if (!payload || typeof payload !== "object") return { valid: false, payload: null, droppedRows: [] };
+    if (!Array.isArray(payload.ds_nhom_to) || payload.ds_nhom_to.length > 20000) return { valid: false, payload: null, droppedRows: [] };
+    if (payload.fetchedAt != null && (typeof payload.fetchedAt !== "number" || !Number.isFinite(payload.fetchedAt) || payload.fetchedAt < 0)) {
+      return { valid: false, payload: null, droppedRows: [] };
+    }
+    if (payload.partial != null && typeof payload.partial !== "boolean") return { valid: false, payload: null, droppedRows: [] };
+    if (payload.failedPages != null && (!Array.isArray(payload.failedPages) || !payload.failedPages.every(p => Number.isInteger(p) && p >= 0))) {
+      return { valid: false, payload: null, droppedRows: [] };
+    }
+    const cleaned = [];
+    const droppedRows = [];
+    for (let i = 0; i < payload.ds_nhom_to.length; i++) {
+      const g = payload.ds_nhom_to[i];
+      if (!g || typeof g !== "object") {
+        droppedRows.push({ id: `#${i + 1}`, courseId: "?", groupId: "?", subGroupId: "", reason: "Bản ghi không hợp lệ" });
+        continue;
+      }
+      const ma_mon = g.ma_mon != null && typeof g.ma_mon !== "object" ? String(g.ma_mon).trim() : "";
+      const nhom_to = g.nhom_to != null && typeof g.nhom_to !== "object" ? String(g.nhom_to).trim() : "";
+      const ten_mon = g.ten_mon != null && typeof g.ten_mon !== "object" ? String(g.ten_mon).trim() : ma_mon;
+      const tkb = g.tkb == null ? "" : (typeof g.tkb === "string" ? g.tkb : null);
+      const to = g.to == null ? "" : (typeof g.to !== "object" ? String(g.to).trim() : null);
+      const co_so = g.co_so == null ? "" : (typeof g.co_so !== "object" ? String(g.co_so).trim() : null);
+      let sl_cl = null;
+      if (g.sl_cl != null && g.sl_cl !== "") {
+        const num = Number(g.sl_cl);
+        sl_cl = Number.isFinite(num) ? num : null;
+      }
+      if (!ma_mon || ma_mon.length > 64 || !nhom_to || nhom_to.length > 32 || ten_mon.length > 256 ||
+          tkb === null || tkb.length > 50000 || to === null || to.length > 32 || co_so === null || co_so.length > 128) {
+        droppedRows.push({
+          id: `${ma_mon || "?"}|${nhom_to || "?"}|${to || ""}`,
+          courseId: ma_mon || `#${i + 1}`,
+          groupId: nhom_to || "?",
+          subGroupId: to || "",
+          reason: "Thiếu mã môn/nhóm hoặc sai kiểu dữ liệu bản ghi"
+        });
+        continue;
+      }
+      cleaned.push({ ...g, ma_mon, nhom_to, ten_mon, tkb, to, co_so, sl_cl });
+    }
+    return { valid: true, payload: { ...payload, ds_nhom_to: cleaned }, droppedRows };
+  }
+
   function validateCoursePayload(payload) {
-    if (!payload || typeof payload !== "object") return false;
-    if (!Array.isArray(payload.ds_nhom_to) || payload.ds_nhom_to.length > 20000) return false;
-    if (payload.fetchedAt != null && (typeof payload.fetchedAt !== "number" || !Number.isFinite(payload.fetchedAt) || payload.fetchedAt < 0)) return false;
-    if (payload.partial != null && typeof payload.partial !== "boolean") return false;
-    if (payload.failedPages != null && (!Array.isArray(payload.failedPages) || !payload.failedPages.every(p => Number.isInteger(p) && p >= 0))) return false;
-    return payload.ds_nhom_to.every(g =>
-      g && typeof g === "object" &&
-      typeof g.ma_mon === "string" && g.ma_mon.length <= 64 &&
-      typeof g.nhom_to === "string" && g.nhom_to.length <= 32 &&
-      typeof g.ten_mon === "string" && g.ten_mon.length <= 256 &&
-      typeof g.tkb === "string" && g.tkb.length <= 50000 &&
-      (g.to == null || (typeof g.to === "string" && g.to.length <= 32)) &&
-      (g.co_so == null || (typeof g.co_so === "string" && g.co_so.length <= 128)) &&
-      (g.sl_cl == null || g.sl_cl === "" || (typeof g.sl_cl === "number" && Number.isFinite(g.sl_cl)) || (typeof g.sl_cl === "string" && Number.isFinite(Number(g.sl_cl))))
-    );
+    const res = sanitizeCoursePayload(payload);
+    return res.valid && res.droppedRows.length === 0;
   }
 
   function resolveLecturer(query, catalog) {
@@ -715,6 +747,7 @@
     const budget = options.timeBudgetMs ?? 1500;
     const yieldEvery = options.yieldEvery || 5000;
     let stopped = false;
+    let hitPerfect = false;
 
     function* visit(domains, plan, mask) {
       stats.nodes++;
@@ -736,10 +769,12 @@
         }
         const scored = calculateScheduleScore(plan, constraints, scoreOpts);
         top.add({ plan: plan.slice(), localScore: scored.total, parts: scored.parts, key: planKey(plan) });
+        if (top.worstScore() >= 100 - SCORE_EPS) { hitPerfect = true; stopped = true; }
         return;
       }
       if (!feasibilityMode) {
         const worst = top.worstScore();
+        if (worst >= 100 - SCORE_EPS) { hitPerfect = true; stopped = true; return; }
         if (worst > -Infinity && plan.length > 0) {
           const upper = partialUpperBound(plan, constraints, scoringWeeks);
           if (upper + SCORE_EPS < worst) { stats.pruned++; return; }
@@ -783,14 +818,15 @@
     }
     stats.ms = elapsedCompute();
     const hitCap = feasibilityMode && feasibleCount >= countLimit;
-    stats.exact = (!stopped || hitCap) && dataComplete;
+    const searchDone = !stopped || hitCap || hitPerfect;
+    stats.exact = searchDone;
     stats.cancelled = Boolean(options.signal?.aborted);
     const schedules = feasibilityMode
       ? (firstExample ? [{ id: 0, plan: firstExample, localScore: 0, key: planKey(firstExample) }] : [])
       : top.sorted().map((p, id) => ({ ...p, id }));
-    const provenOverIncompleteData = !stopped && schedules.length === 0 && !dataComplete;
+    const provenOverIncompleteData = searchDone && schedules.length === 0 && !dataComplete;
     return {
-      status: stats.exact ? (schedules.length ? "ok" : "no_solution") : "timeout",
+      status: !searchDone ? "timeout" : (schedules.length ? "ok" : "no_solution"),
       schedules,
       stats,
       incompleteData: incomplete,
@@ -1113,6 +1149,7 @@
     startOfWeek,
     normalizeCourses,
     normalizeText,
+    sanitizeCoursePayload,
     validateCoursePayload,
     resolveLecturer,
     solve,

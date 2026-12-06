@@ -1146,18 +1146,23 @@
   let failedPagesList = [];
 
   function loadCoursesIntoState(payload) {
-    if (!Core.validateCoursePayload(payload)) return;
-    dataFetchedAt = payload.fetchedAt || payload.updatedAt || 0;
-    partialData = Boolean(payload.partial);
-    failedPagesList = Array.isArray(payload.failedPages) ? payload.failedPages.slice() : [];
+    const sanitized = Core.sanitizeCoursePayload(payload);
+    if (!sanitized.valid) return;
+    const cleanPayload = sanitized.payload;
+    dataFetchedAt = cleanPayload.fetchedAt || cleanPayload.updatedAt || 0;
+    partialData = Boolean(cleanPayload.partial);
+    failedPagesList = Array.isArray(cleanPayload.failedPages) ? cleanPayload.failedPages.slice() : [];
     updateDataStatus();
-    courseCatalog = Core.normalizeCourses(payload.ds_nhom_to, {
-      partial: payload.partial,
-      failedPages: payload.failedPages
+    courseCatalog = Core.normalizeCourses(cleanPayload.ds_nhom_to, {
+      partial: cleanPayload.partial,
+      failedPages: cleanPayload.failedPages
     });
+    if (sanitized.droppedRows.length) {
+      courseCatalog.report.excluded.push(...sanitized.droppedRows);
+    }
     renderDataReportBanner(courseCatalog.report);
     const termStart = courseCatalog.flatMap((c) => c.groups).find((g) => Number.isFinite(g.termStart))?.termStart;
-    rawNhomTo = payload.ds_nhom_to.map((item) => {
+    rawNhomTo = cleanPayload.ds_nhom_to.map((item) => {
       const parsed = parseTkbString(item.tkb, termStart);
       return { ...item, parsedSessions: parsed.sessions, lecturers: parsed.lecturers };
     });
@@ -1792,11 +1797,12 @@
 
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== location.origin || event.data?.type !== "PTIT_COURSES_DATA") return;
-    if (!Core.validateCoursePayload(event.data.payload)) {
+    const sanitized = Core.sanitizeCoursePayload(event.data.payload);
+    if (!sanitized.valid) {
       console.warn("[PTIT Scheduler] Bỏ qua payload PTIT_COURSES_DATA không hợp lệ.");
       return;
     }
-    chrome.storage.local.set({ ptitCourseData: event.data.payload });
+    chrome.storage.local.set({ ptitCourseData: sanitized.payload });
     loadCoursesIntoState(event.data.payload);
   });
 
