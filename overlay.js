@@ -461,7 +461,8 @@
         font-weight: 700;
         line-height: 1;
       }
-      .filter-summary-tag button:hover { opacity: 0.7; }
+      .filter-summary-tag button:disabled { opacity: 0.3; cursor: not-allowed; }
+      .filter-summary-tag button:hover:not(:disabled) { opacity: 0.7; }
     </style>
 
     <div id="inlineShell">
@@ -538,12 +539,11 @@
                   <button id="addHardFilterBtn" class="primary">+ Thêm</button>
                 </div>
                 <datalist id="lecturerDatalist"></datalist>
-                <div id="hardChips"></div>
               </div>
 
               <div class="filter-box">
                 <div class="filter-box-title">
-                  <span>Lọc mềm <small>(sắp xếp thứ tự ưu tiên từ #1 → sau, dùng ‹ › để đổi thứ tự)</small></span>
+                  <span>Lọc mềm <small>(đổi ưu tiên #1 → sau bằng ‹ › ở thanh Đang lọc)</small></span>
                   <button id="undoConstraints" class="secondary">Hoàn tác</button>
                 </div>
                 <div id="softBuilderRow" class="builder-row no-value">
@@ -561,7 +561,6 @@
                   <input type="text" id="softFilterText" list="lecturerDatalist" placeholder="Nhập tên giảng viên..." hidden />
                   <button id="addSoftFilterBtn" class="primary">+ Thêm</button>
                 </div>
-                <div id="softChips"></div>
               </div>
             </div>
           </div>
@@ -957,19 +956,31 @@
     markFilterDirty();
   }
 
-  function renderActiveFilterSummary() {
+  function softTagText(key, idx) {
+    if (key === "daysOff") {
+      const days = (constraintsState.soft.preferDaysOff || []).map((d) => (d === 8 ? "Chủ nhật" : `Thứ ${d}`));
+      return days.length ? `#${idx + 1} Ưu tiên nghỉ: ${days.join(", ")}` : `#${idx + 1} ${weightLabels[key]}`;
+    }
+    if (key === "preferredLecturer") {
+      const lecs = constraintsState.soft.preferLecturers || [];
+      return lecs.length ? `#${idx + 1} Ưu tiên GV: ${lecs.join(", ")}` : `#${idx + 1} ${weightLabels[key]}`;
+    }
+    return `#${idx + 1} ${weightLabels[key] || key}`;
+  }
+
+  function renderConstraints() {
     const bar = $("activeFiltersBar");
     const container = $("activeFilterTags");
     const summary = $("filterDrawerSummary");
-    if (!bar || !container) return;
-    container.replaceChildren();
+    if (container) container.replaceChildren();
 
     let hardCount = 0;
     let softCount = 0;
 
-    function addSummaryTag(kind, text, onRemove) {
+    function addHardTag(text, onRemove) {
+      if (!container) return;
       const tag = document.createElement("span");
-      tag.className = `filter-summary-tag ${kind}`;
+      tag.className = "filter-summary-tag hard";
       const span = document.createElement("span");
       span.textContent = text;
       const btn = document.createElement("button");
@@ -981,9 +992,10 @@
       container.appendChild(tag);
     }
 
+    // 1. Tag Lọc cứng (đỏ)
     if (constraintsState.hard.onlyAvailable) {
       hardCount++;
-      addSummaryTag("hard", "Chỉ lớp còn chỗ", () => {
+      addHardTag("Chỉ lớp còn chỗ", () => {
         saveUndo();
         constraintsState.hard.onlyAvailable = false;
         updateDataStatus();
@@ -997,7 +1009,7 @@
       const entries = Array.isArray(value) ? value : value ? [value] : [];
       for (const entry of entries) {
         hardCount++;
-        addSummaryTag("hard", constraintLabel(key, entry), () => {
+        addHardTag(constraintLabel(key, entry), () => {
           saveUndo();
           if (Array.isArray(value)) constraintsState.hard[key] = value.filter((v) => JSON.stringify(v) !== JSON.stringify(entry));
           else delete constraintsState.hard[key];
@@ -1007,92 +1019,35 @@
       }
     }
 
+    // 2. Tag Lọc mềm (xanh, gộp giá trị đã chọn vào đúng 1 tag, kèm nút ‹ › đổi thứ tự ưu tiên)
     softPriorityOrder.forEach((key, idx) => {
+      if (!container) return;
       softCount++;
-      addSummaryTag("soft", `#${idx + 1} ${weightLabels[key] || key}`, () => {
-        saveUndo();
-        softPriorityOrder = softPriorityOrder.filter((k) => k !== key);
-        if (key === "daysOff") constraintsState.soft.preferDaysOff = [];
-        if (key === "preferredLecturer") constraintsState.soft.preferLecturers = [];
-        syncSoftWeightsFromOrder();
-        syncControls();
-        markFilterDirty();
-      });
-    });
-
-    for (const key of ["preferDaysOff", "preferLecturers"]) {
-      for (const entry of constraintsState.soft[key] || []) {
-        addSummaryTag("soft", constraintLabel(key, entry), () => {
-          saveUndo();
-          constraintsState.soft[key] = constraintsState.soft[key].filter((v) => JSON.stringify(v) !== JSON.stringify(entry));
-          if (key === "preferDaysOff" && !constraintsState.soft.preferDaysOff.length) {
-            softPriorityOrder = softPriorityOrder.filter((k) => k !== "daysOff");
-          }
-          if (key === "preferLecturers" && !constraintsState.soft.preferLecturers.length) {
-            softPriorityOrder = softPriorityOrder.filter((k) => k !== "preferredLecturer");
-          }
-          syncSoftWeightsFromOrder();
-          syncControls();
-          markFilterDirty();
-        });
-      }
-    }
-
-    bar.hidden = container.childElementCount === 0;
-    if (summary) {
-      const parts = [];
-      if (hardCount) parts.push(`${hardCount} lọc cứng`);
-      if (softCount) parts.push(`${softCount} lọc mềm`);
-      summary.textContent = parts.length ? `Bộ lọc (${parts.join(" · ")})` : "Bộ lọc";
-    }
-  }
-
-  function renderConstraints() {
-    $("hardChips").replaceChildren();
-    $("softChips").replaceChildren();
-
-    // 1. Chip Lọc cứng
-    for (const [key, value] of Object.entries(constraintsState.hard)) {
-      if (key === "mustInclude" || key === "onlyAvailable" || key === "pinnedGroups" || key === "requireLecturers") continue;
-      const entries = Array.isArray(value) ? value : value ? [value] : [];
-      for (const entry of entries) {
-        const button = document.createElement("button");
-        button.textContent = constraintLabel(key, entry) + " ×";
-        button.addEventListener("click", () => {
-          saveUndo();
-          if (Array.isArray(value)) constraintsState.hard[key] = value.filter((v) => JSON.stringify(v) !== JSON.stringify(entry));
-          else delete constraintsState.hard[key];
-          syncControls();
-          markFilterDirty();
-        });
-        $("hardChips").append(button);
-      }
-    }
-
-    // 2. Chip Lọc mềm theo thứ tự ưu tiên (#1, #2, #3...) kèm nút đổi thứ tự ‹ ›
-    softPriorityOrder.forEach((key, idx) => {
-      const chip = document.createElement("span");
-      chip.className = "soft-chip";
+      const tag = document.createElement("span");
+      tag.className = "filter-summary-tag soft";
 
       const label = document.createElement("span");
-      label.textContent = `#${idx + 1} ${weightLabels[key] || key}`;
-      chip.appendChild(label);
+      label.textContent = softTagText(key, idx);
+      tag.appendChild(label);
 
       const leftBtn = document.createElement("button");
+      leftBtn.type = "button";
       leftBtn.textContent = "‹";
       leftBtn.title = "Tăng độ ưu tiên";
       leftBtn.disabled = idx === 0;
       leftBtn.addEventListener("click", () => moveSoftPriority(idx, -1));
-      chip.appendChild(leftBtn);
+      tag.appendChild(leftBtn);
 
       const rightBtn = document.createElement("button");
+      rightBtn.type = "button";
       rightBtn.textContent = "›";
       rightBtn.title = "Giảm độ ưu tiên";
       rightBtn.disabled = idx === softPriorityOrder.length - 1;
       rightBtn.addEventListener("click", () => moveSoftPriority(idx, 1));
-      chip.appendChild(rightBtn);
+      tag.appendChild(rightBtn);
 
       const delBtn = document.createElement("button");
+      delBtn.type = "button";
       delBtn.textContent = "×";
       delBtn.title = "Bỏ tiêu chí này";
       delBtn.addEventListener("click", () => {
@@ -1104,40 +1059,19 @@
         syncControls();
         markFilterDirty();
       });
-      chip.appendChild(delBtn);
+      tag.appendChild(delBtn);
 
-      $("softChips").appendChild(chip);
+      container.appendChild(tag);
     });
 
-    // 3. Chip ngày / giảng viên ưu tiên cụ thể
-    for (const key of ["preferDaysOff", "preferLecturers"]) {
-      for (const entry of constraintsState.soft[key] || []) {
-        const chip = document.createElement("span");
-        chip.className = "soft-chip";
-        const label = document.createElement("span");
-        label.textContent = constraintLabel(key, entry);
-        const delBtn = document.createElement("button");
-        delBtn.textContent = "×";
-        delBtn.addEventListener("click", () => {
-          saveUndo();
-          constraintsState.soft[key] = constraintsState.soft[key].filter((v) => JSON.stringify(v) !== JSON.stringify(entry));
-          if (key === "preferDaysOff" && !constraintsState.soft.preferDaysOff.length) {
-            softPriorityOrder = softPriorityOrder.filter((k) => k !== "daysOff");
-          }
-          if (key === "preferLecturers" && !constraintsState.soft.preferLecturers.length) {
-            softPriorityOrder = softPriorityOrder.filter((k) => k !== "preferredLecturer");
-          }
-          syncSoftWeightsFromOrder();
-          syncControls();
-          markFilterDirty();
-        });
-        chip.append(label, delBtn);
-        $("softChips").appendChild(chip);
-      }
+    if (bar && container) bar.hidden = container.childElementCount === 0;
+    if (summary) {
+      const parts = [];
+      if (hardCount) parts.push(`${hardCount} lọc cứng`);
+      if (softCount) parts.push(`${softCount} lọc mềm`);
+      summary.textContent = parts.length ? `Bộ lọc (${parts.join(" · ")})` : "Bộ lọc";
     }
-
     $("undoConstraints").disabled = !undoStates.length;
-    renderActiveFilterSummary();
   }
 
   $("undoConstraints").onclick = () => {
