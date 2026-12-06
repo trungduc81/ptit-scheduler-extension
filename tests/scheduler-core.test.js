@@ -62,28 +62,6 @@ test("local ranking prefers a weekday when weekend avoidance is enabled", () => 
   assert.ok(results[0].localScore > results[1].localScore);
 });
 
-test("ICS export creates weekly timed events in Asia/Ho_Chi_Minh timezone", () => {
-  const course = group({
-    parsedSessions: Core.parseTkbString("Thứ 2,tiết 1->2,GV A,04/01/27 đến 18/01/27").sessions
-  });
-  const result = Core.buildIcs([course]);
-  assert.equal(result.eventCount, 3);
-  assert.equal(result.skippedSessions, 0);
-  assert.match(result.content, /BEGIN:VTIMEZONE/);
-  assert.match(result.content, /SUMMARY:\[Tiết 1-2\] INT1405/);
-  assert.match(result.content, /DTSTART;TZID=Asia\/Ho_Chi_Minh:20270104T070000/);
-  assert.match(result.content, /DTEND;TZID=Asia\/Ho_Chi_Minh:20270104T085000/);
-});
-
-test("ICS export falls back to all-day event when period is outside known schedule", () => {
-  const course = group({
-    parsedSessions: [{ thu: 2, startPeriod: 15, endPeriod: 16, startDate: Core.parseVnDate("04/01/27"), endDate: Core.parseVnDate("04/01/27") }]
-  });
-  const result = Core.buildIcs([course]);
-  assert.equal(result.eventCount, 1);
-  assert.match(result.content, /DTSTART;VALUE=DATE:20270104/);
-});
-
 test("builds weekly ranges and only shows sessions active in the selected week", () => {
   const parsed = Core.parseTkbString("Thứ 2,tiết 1->2,GV A,11/01/27 đến 25/01/27");
   const plan = [group({ parsedSessions: parsed.sessions })];

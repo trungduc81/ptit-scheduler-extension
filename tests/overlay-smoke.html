@@ -1,93 +1,80 @@
 <!doctype html>
 <html lang="vi">
-<head><meta charset="utf-8"><title>Overlay smoke test</title></head>
+<head><meta charset="utf-8"><title>Overlay integration smoke</title></head>
 <body>
+  <table><thead><tr><th>Mã MH</th><th>Tên MH</th><th>Nhóm</th><th>Tổ</th></tr></thead>
+    <tbody>
+      <tr id="rowA"><td>INT1405</td><td>Các hệ thống phân tán</td><td>01</td><td></td></tr>
+      <tr id="rowB"><td>BAS1150</td><td>Triết học Mác-Lênin</td><td>01</td><td></td></tr>
+    </tbody></table>
+  <pre id="results">running</pre>
   <script>
-    const memory = {};
-    window.chrome = window.chrome || {};
-    chrome.storage = {
-      local: {
-        get(keys, callback) {
-          const result = {};
-          for (const key of keys) result[key] = memory[key];
-          callback(result);
-        },
-        set(values, callback) { Object.assign(memory, values); callback?.(); },
-        remove(key, callback) { delete memory[key]; callback?.(); }
-      }
-    };
-    let pendingAi, progressListener;
-    chrome.runtime = {
-      lastError: null,
-      onMessage: { addListener(listener) { progressListener = listener; } },
-      sendMessage(message, callback) { pendingAi = { message, callback }; }
-    };
+    const errors=[], assertions={};
+    window.addEventListener('error',e=>errors.push(e.message));
+    window.addEventListener('unhandledrejection',e=>errors.push(String(e.reason)));
+    const memory={};
+    window.chrome=window.chrome||{};
+    chrome.storage={local:{
+      get(keys,callback){const result=Object.fromEntries(keys.map(key=>[key,memory[key]]));callback?.(result);return Promise.resolve(result);},
+      set(values,callback){Object.assign(memory,structuredClone(values));callback?.();return Promise.resolve();},
+      remove(key,callback){delete memory[key];callback?.();return Promise.resolve();}
+    }};
   </script>
   <script src="../scheduler-core.js"></script>
   <script src="../overlay.js"></script>
   <script>
-    window.postMessage({
-      type: "PTIT_COURSES_DATA",
-      payload: {
-        updatedAt: Date.now(),
-        ds_mon_hoc: [],
-        ds_nhom_to: [
-          {
-            ma_mon: "INT1405", ten_mon: "Các hệ thống phân tán", nhom_to: "01", to: "",
-            so_tc: "3", co_so: "Hà Đông", phong: "A101", sl_cl: 10, sl_cp: 60,
-            tkb: "Thứ 2,tiết 1->2,GV Nguyễn Văn A,04/01/27 đến 18/01/27"
-          },
-          {
-            ma_mon: "INT1405", ten_mon: "Các hệ thống phân tán", nhom_to: "02", to: "",
-            so_tc: "3", co_so: "Ngọc Trục", phong: "305-NT", sl_cl: 0, sl_cp: 60,
-            tkb: "Chủ nhật,tiết 8->9,GV Trần Văn B,04/01/27 đến 18/01/27"
-          }
-        ]
-      }
-    }, "*");
+  (async()=>{
+    const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    const wait=async predicate=>{for(let i=0;i<100;i++){if(predicate())return;await pause(20);}throw Error('UI condition timed out');};
+    const shadow=document.getElementById('ptit-scheduler-host').shadowRoot,$=id=>shadow.getElementById(id);
+    const rowA={ma_mon:'INT1405',ten_mon:'Các hệ thống phân tán',nhom_to:'01',to:'',so_tc:'3',co_so:'Ngọc Trục',sl_cl:10,sl_cp:60,phong:'305-NT',
+      tkb:'Thứ 4, tiết 3 → 3, GV L.V.Vịnh, 13/01/27 đến 27/01/27<hr>Thứ 4, tiết 3 → 3, GV L.V.Vịnh, 24/02/27<hr>Thứ 4, tiết 13 → 14, GV L.V.Vịnh, 17/03/27 đến 24/03/27'};
+    const rowB={ma_mon:'BAS1150',ten_mon:'Triết học Mác-Lênin',nhom_to:'01',to:'',so_tc:'3',co_so:'Hà Đông',sl_cl:10,sl_cp:60,phong:'A101',
+      tkb:'Thứ 4, tiết 3 → 4, GV Nguyễn Văn A, 13/01/27 đến 27/01/27'};
+    const payload={fetchedAt:Date.now(),ds_mon_hoc:[],ds_nhom_to:[rowA,{...rowA,nhom_to:'02',tkb:'Thứ 7, tiết 7->8, 16/01/27 đến 27/03/27'},rowB]};
+    window.dispatchEvent(new MessageEvent('message',{source:window,origin:location.origin,data:{type:'PTIT_COURSES_DATA',payload}}));
+    await wait(()=>$('courseList').querySelector('input'));
 
-    setTimeout(() => {
-      const shadow = document.getElementById("ptit-scheduler-host")?.shadowRoot;
-      const checkbox = shadow?.querySelector("#courseList input[type=checkbox]");
-      checkbox?.click();
-      const weekSelect = shadow?.getElementById("weekSelect");
-      if (weekSelect?.options.length > 1) {
-        weekSelect.selectedIndex = 1;
-        weekSelect.dispatchEvent(new Event("change"));
-      }
-      const assertions = {
-        host: Boolean(shadow),
-        sunday: Array.from(shadow?.querySelectorAll("table.tkb th") || []).some((cell) => cell.textContent.includes("Chủ nhật")),
-        course: shadow?.getElementById("courseList")?.textContent.includes("INT1405"),
-        schedule: shadow?.getElementById("planInfo")?.textContent.includes("Phương án 1/"),
-        exportEnabled: shadow?.getElementById("exportIcsBtn")?.disabled === false,
-        campusFilter: shadow?.getElementById("campusFilter")?.options.length === 3,
-        weekOptions: weekSelect?.options.length === 4,
-        weeklyHeader: shadow?.querySelector('th[data-day="2"]')?.textContent.includes("04/01")
-      };
-      shadow.getElementById("geminiApiKey").value = "mock-key";
-      const solve = shadow.getElementById("aiSolveBtn");
-      solve.click();
-      progressListener({ action: "PTIT_AI_PROGRESS", requestId: pendingAi.message.requestId, message: "stream progress" });
-      assertions.progress = shadow.getElementById("aiSummary").textContent === "stream progress";
-      const success = { success: true, ranking: {
-        rankedPlans: [{ id: 0, rankScore: 90, reason: "mock ranking" }],
-        overallComment: "AI OK", model: "mock-flash", analyzedCount: 1, attempts: 1
-      } };
-      pendingAi.callback(success);
-      assertions.aiResult = shadow.getElementById("planInfo").textContent.includes("AI 90/100") && !solve.disabled;
-      solve.click();
-      shadow.getElementById("avoidEarly").click();
-      pendingAi.callback(success);
-      assertions.staleRejected = shadow.getElementById("aiSummary").textContent.includes("Lựa chọn đã thay đổi") &&
-        !shadow.getElementById("planInfo").textContent.includes("AI 90/100");
-      solve.click();
-      pendingAi.callback({ success: false, message: "mock network failure" });
-      assertions.localFallback = shadow.getElementById("aiSummary").textContent.includes("yêu cầu tiếng Việt chưa được AI đánh giá") &&
-        shadow.getElementById("planInfo").textContent.includes("Điểm cục bộ") && !solve.disabled;
-      document.body.dataset.smoke = Object.values(assertions).every(Boolean) ? "pass" : "fail";
-      document.body.textContent = JSON.stringify(assertions);
-    }, 100);
+    assertions.host=Boolean(shadow);
+    assertions.twoMatrixBands=$('matrixContainer').querySelectorAll('table.matrix').length===2;
+
+    // Click rowA & rowB directly -> auto-tagged pinned + conflict
+    document.getElementById('rowA').click();
+    await wait(()=>shadow.querySelector('.slot-ok'));
+    document.getElementById('rowB').click();
+    await wait(()=>shadow.querySelector('.slot-conflict'));
+    assertions.autoPinnedTags=shadow.querySelectorAll('.subject-tag.pinned').length===2;
+
+    // Nấc 1: click × on pinned INT1405 -> removes PTIT highlight + converts tag to free subject
+    shadow.querySelector('.subject-tag.pinned .tag-remove').click();
+    assertions.unhighlightedOnFirstX=!document.getElementById('rowA').style.backgroundColor;
+    assertions.strippedGroupOnly=shadow.querySelectorAll('.subject-tag.free').length===1;
+
+    // Add hard & soft filters locally, reorder soft priority, then click Lọc
+    $('hardFilterType').value='forbiddenDays';
+    $('hardFilterType').dispatchEvent(new Event('change'));
+    $('hardFilterSelect').value='8';
+    $('addHardFilterBtn').click();
+    assertions.hardFilterAdded=$('hardChips').textContent.includes('Nghỉ Chủ nhật');
+
+    $('softFilterType').value='early';
+    $('softFilterType').dispatchEvent(new Event('change'));
+    $('addSoftFilterBtn').click();
+    assertions.softFilterAdded=$('softChips').textContent.includes('Tránh tiết sớm');
+
+    $('applyFilterBtn').click();
+    await wait(()=>$('planInfo').textContent.includes('Phương án 1/'));
+    assertions.localPlan=$('planInfo').textContent.includes('Phương án 1/')&&$('selectedDetails').textContent.includes('02');
+
+    // Nấc 2: click × on free INT1405 tag -> removes tag & unchecks left course list checkbox
+    shadow.querySelector('.subject-tag.free .tag-remove').click();
+    assertions.removedOnSecondX=shadow.querySelectorAll('.subject-tag').length===1;
+    assertions.uncheckedLeftBox=!Array.from($('courseList').querySelectorAll('.course-item')).find(l=>l.textContent.includes('INT1405')).querySelector('input').checked;
+
+    assertions.noErrors=errors.length===0;
+    document.body.dataset.smoke=Object.values(assertions).every(Boolean)?'pass':'fail';
+    document.getElementById('results').textContent=JSON.stringify({assertions,errors},null,2);
+  })().catch(error=>{document.body.dataset.smoke='fail';document.getElementById('results').textContent=String(error.stack)+'\n'+JSON.stringify(errors);});
   </script>
 </body>
 </html>

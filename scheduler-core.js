@@ -18,13 +18,13 @@
     8: "Chủ nhật"
   };
 
-  // Khung giờ chuẩn PTIT Hà Nội (6 kíp chính: 07:00, 09:00, 12:00, 14:00, 16:00, 18:00)
+  // Khung giờ chuẩn PTIT Hà Nội: Tiết 1–5 (7h–11h), nghỉ trưa 12h, Tiết 6–14 (13h–21h)
   const PERIOD_TIMES = {
     1: { start: [7, 0], end: [7, 50] },
     2: { start: [8, 0], end: [8, 50] },
     3: { start: [9, 0], end: [9, 50] },
     4: { start: [10, 0], end: [10, 50] },
-    5: { start: [12, 0], end: [12, 50] },
+    5: { start: [11, 0], end: [11, 50] },
     6: { start: [13, 0], end: [13, 50] },
     7: { start: [14, 0], end: [14, 50] },
     8: { start: [15, 0], end: [15, 50] },
@@ -37,11 +37,12 @@
   };
 
   function parseVnDate(value) {
-    const match = String(value || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})/);
+    const match = String(value || "").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})$/);
     if (!match) return null;
     const year = Number(match[3].length === 2 ? `20${match[3]}` : match[3]);
     const date = new Date(year, Number(match[2]) - 1, Number(match[1]), 12, 0, 0, 0);
-    return Number.isNaN(date.getTime()) ? null : date.getTime();
+    return date.getFullYear() === year && date.getMonth() === Number(match[2]) - 1 &&
+      date.getDate() === Number(match[1]) ? date.getTime() : null;
   }
 
   function formatVnDate(timestamp) {
@@ -61,43 +62,91 @@
       .trim();
   }
 
-  function parseTkbString(tkbStr) {
-    if (!tkbStr) return { sessions: [], lecturers: "Chưa rõ" };
+  /** @typedef {{thu:number,startPeriod:number,endPeriod:number,startDate:number|null,endDate:number|null,weeks:number[],termStart:number|null,dates:number[],known:boolean}} Session */
+  function parseTkbString(tkbStr, termStart = null) {
+    if (!tkbStr) return { sessions: [], lecturers: "Chưa rõ", complete: false };
 
     const parts = String(tkbStr)
-      .split(/<hr\s*\/?>/i)
+      .split(/<hr\b[^>]*>|<br\s*\/?>|\r?\n/i)
       .map(stripHtml)
       .filter(Boolean);
     const sessions = [];
     const lecturerSet = new Set();
+    let complete = true;
 
     for (const part of parts) {
       const dayMatch = part.match(/Thứ\s*(\d+)|Chủ\s*nhật|\bCN\b/i);
-      const periodMatch = part.match(/(?:tiết|từ\s+tiết)\s*(\d+)\s*(?:->|–|—|-|đến)\s*(\d+)/i);
-      const dates = part.match(/(\d{1,2}\/\d{1,2}\/(?:\d{2}|\d{4}))\s*đến\s*(\d{1,2}\/\d{1,2}\/(?:\d{2}|\d{4}))/i);
+      const periodMatch = part.match(/(?:tiết|từ\s+tiết)\s*(\d+)\s*(?:->|→|–|—|-|đến)\s*(\d+)/i);
+      const dates = part.match(/\b\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2})\b/g);
       const lecturerMatch = part.match(/(?:GV|Giảng\s*viên)\s+([^,<]+)/i);
 
       if (lecturerMatch?.[1]?.trim()) lecturerSet.add(lecturerMatch[1].trim());
-      if (!dayMatch || !periodMatch) continue;
+      if (!dayMatch || !periodMatch) { complete = false; continue; }
 
       const day = dayMatch[1] ? Number(dayMatch[1]) : 8;
       const startPeriod = Number(periodMatch[1]);
       const endPeriod = Number(periodMatch[2]);
-      if (day < 2 || day > 8 || startPeriod < 1 || endPeriod < startPeriod) continue;
+      if (day < 2 || day > 8 || startPeriod < 1 || endPeriod < startPeriod || endPeriod > 14) { complete = false; continue; }
+
+      const startDate = dates ? parseVnDate(dates[0]) : null;
+      const endDate = dates ? parseVnDate(dates[1] || dates[0]) : null;
+      const weekMatch = part.match(/tuần\s*:?\s*([\d,\s\-–]+)/i);
+      const explicitWeeks = weekMatch ? weekMatch[1].trim().split(/\s*,\s*/).flatMap((range) => {
+        const [from, to = from] = range.split(/[-–]/).map(Number);
+        if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from || to > 104) { complete = false; return []; }
+        return Array.from({ length: to - from + 1 }, (_, i) => from + i - 1);
+      }) : null;
 
       sessions.push({
         thu: day,
         startPeriod,
         endPeriod,
-        startDate: dates ? parseVnDate(dates[1]) : null,
-        endDate: dates ? parseVnDate(dates[2]) : null
+        startDate, endDate, explicitWeeks
       });
     }
 
+    const starts = sessions.map(s => s.startDate).filter(Number.isFinite);
+    const origin = Number.isFinite(termStart) ? startOfWeek(termStart) : starts.length ? startOfWeek(Math.min(...starts)) : null;
+    sessions.forEach(s => Object.assign(s, exactSession(s, origin)));
     return {
       sessions,
+      complete: complete && sessions.length > 0 && sessions.every(s => s.known && s.dates.length > 0),
       lecturers: lecturerSet.size ? Array.from(lecturerSet).join(", ") : "Chưa rõ"
     };
+  }
+
+  function weekIndex(date, origin) {
+    const dayNumber = (time) => { const d = new Date(time); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000; };
+    return Math.floor((dayNumber(date) - dayNumber(origin)) / 7);
+  }
+
+  function exactSession(session, origin) {
+    const known = Number.isFinite(session.startDate) && Number.isFinite(session.endDate) &&
+      session.endDate >= session.startDate && session.endDate - session.startDate <= 2 * 366 * 86400000;
+    const dates = [];
+    if (known) {
+      for (let date = firstMatchingDay(session.startDate, session.thu); date <= session.endDate; date = addDays(date, 7)) {
+        if (!session.explicitWeeks || session.explicitWeeks.includes(weekIndex(date, origin))) dates.push(date);
+      }
+    }
+    return { known, dates, termStart: origin, weeks: dates.map(d => weekIndex(d, origin)) };
+  }
+
+  /** Shared dataset origin is mandatory when OR-ing masks from different groups. */
+  function sessionMask(sessions, termStart) {
+    let mask = 0n;
+    for (const s of sessions) {
+      const exact = Array.isArray(s.dates) ? s : { ...s, ...exactSession(s, termStart) };
+      for (const date of exact.dates) {
+        const week = weekIndex(date, termStart);
+        if (week < 0) throw new RangeError("termStart must precede every occurrence");
+        for (let p = s.startPeriod; p <= s.endPeriod; p++) {
+          if (p < 1 || p > 14) throw new RangeError("Periods must be 1..14");
+          mask |= 1n << BigInt(week * 98 + (s.thu - 2) * 14 + p - 1);
+        }
+      }
+    }
+    return mask;
   }
 
   function getSessionConflict(sessionsA, sessionsB) {
@@ -108,7 +157,10 @@
 
         const bothHaveDates = Number.isFinite(a.startDate) && Number.isFinite(a.endDate) &&
           Number.isFinite(b.startDate) && Number.isFinite(b.endDate);
-        if (bothHaveDates && (a.startDate > b.endDate || b.startDate > a.endDate)) continue;
+        if (bothHaveDates) {
+          const origin = startOfWeek(Math.min(a.startDate, b.startDate));
+          if ((sessionMask([a], origin) & sessionMask([b], origin)) === 0n) continue;
+        }
 
         return {
           thu: a.thu,
@@ -126,39 +178,160 @@
     return Boolean(getSessionConflict(sessionsA, sessionsB));
   }
 
-  function calculateScheduleScore(plan, prefs = {}) {
-    let score = 100;
-    const days = new Map();
+  /** @typedef {{courseId:string,groupId:string,subGroupId:string,id:string,lecturers:string[],campus:string,seatsLeft:number|null,sessions:Session[],mask:bigint}} Group */
+  /** @typedef {{courseId:string,name:string,groups:Group[]}} Course */
+  function normalizeText(value) {
+    return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+  }
 
-    for (const group of plan || []) {
-      for (const session of group.parsedSessions || []) {
-        if (!days.has(session.thu)) days.set(session.thu, []);
-        days.get(session.thu).push({ session, campus: String(group.co_so || "").trim() });
+  function validateCoursePayload(payload) {
+    return Boolean(payload && Array.isArray(payload.ds_nhom_to) && payload.ds_nhom_to.length<=50000 &&
+      payload.ds_nhom_to.every(g=>g&&typeof g.ma_mon==="string"&&typeof g.nhom_to==="string"&&
+        typeof g.ten_mon==="string"&&typeof g.tkb==="string"&&g.tkb.length<50000&&
+        (g.to==null||typeof g.to==="string")) &&
+      (payload.fetchedAt==null||Number.isFinite(payload.fetchedAt)) &&
+      (payload.failedPages==null||Array.isArray(payload.failedPages)&&payload.failedPages.every(Number.isInteger)));
+  }
 
-        if (prefs.avoidEarly && session.startPeriod <= 2) score -= 5;
-        if (prefs.avoidWeekend && session.thu === 7) score -= 9;
-        if (prefs.avoidWeekend && session.thu === 8) score -= 12;
+  function resolveLecturer(query, catalog) {
+    const normalizeName = value => normalizeText(value).replace(/^(co|thay|gv|giang vien)\s+/, "");
+    const q = normalizeName(query);
+    if (!q) return [];
+    function distance(a, b) {
+      let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= a.length; i++) {
+        const next = [i];
+        for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j - 1] + 1, row[j] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        row = next;
       }
+      return row[b.length];
     }
+    return [...new Set(catalog)].map(name => {
+      const n = normalizeName(name), tokens = q.split(" ");
+      const tokenScore = tokens.filter(t => n.split(" ").includes(t)).length / tokens.length;
+      const fuzzy = 1 - distance(q, n) / Math.max(q.length, n.length);
+      return { name, confidence: q === n ? 1 : Math.min(0.98, tokenScore * 0.8 + fuzzy * 0.2) };
+    }).filter(r => r.confidence >= 0.45).sort((a, b) => b.confidence - a.confidence || a.name.localeCompare(b.name));
+  }
 
-    score -= days.size * 2;
-
-    for (const entries of days.values()) {
-      const campuses = new Set(entries.map((entry) => entry.campus).filter(Boolean));
-      if (prefs.sameCampus && campuses.size > 1) score -= (campuses.size - 1) * 15;
-
-      if (prefs.compactSchedule) {
-        const ordered = entries
-          .map((entry) => entry.session)
-          .sort((a, b) => a.startPeriod - b.startPeriod);
-        for (let index = 1; index < ordered.length; index++) {
-          const gap = ordered[index].startPeriod - ordered[index - 1].endPeriod - 1;
-          if (gap > 0) score -= gap * 1.5;
-        }
+  function normalizeCourses(records) {
+    const parsed = records.map(row => ({ row, parsed: parseTkbString(row.tkb) }));
+    const dates = parsed.flatMap(p => p.parsed.sessions.map(s => s.startDate)).filter(Number.isFinite);
+    const termStart = dates.length ? startOfWeek(Math.min(...dates)) : null;
+    const courses = new Map();
+    for (const { row } of parsed) {
+      const result = parseTkbString(row.tkb, termStart);
+      const courseId = String(row.ma_mon), groupId = String(row.nhom_to), subGroupId = String(row.to || "");
+      const group = {
+        ...row, courseId, groupId, subGroupId, id: [courseId, groupId, subGroupId].join("|"),
+        lecturers: result.lecturers === "Chưa rõ" ? [] : result.lecturers.split(", "),
+        campus: String(row.co_so || ""), seatsLeft: row.sl_cl == null || row.sl_cl === "" ? null : Number(row.sl_cl),
+        sessions: result.sessions, parsedSessions: result.sessions,
+        mask: sessionMask(result.sessions, termStart), termStart,
+        complete: result.complete,
+        sourceIds: [[courseId, groupId, subGroupId].join("|")]
+      };
+      if (!courses.has(courseId)) courses.set(courseId, { courseId, name: row.ten_mon || courseId, groups: [] });
+      const groups = courses.get(courseId).groups;
+      const existing = groups.find(g => g.id === group.id);
+      if (existing) {
+        // Rows can be repeated across administrative classes. Union rather than drop sessions.
+        existing.sessions.push(...group.sessions);
+        existing.mask |= group.mask;
+        existing.complete &&= group.complete;
+        existing.lecturers = [...new Set([...existing.lecturers, ...group.lecturers])];
+      } else groups.push(group);
+    }
+    for (const course of courses.values()) {
+      const choices = [];
+      for (const group of course.groups) {
+        const lecture = course.groups.find(g => g.groupId === group.groupId && !g.subGroupId);
+        const practices = course.groups.filter(g => g.groupId === group.groupId && g.subGroupId);
+        if (!group.subGroupId && practices.length) continue;
+        if (group.subGroupId && lecture) {
+          const sessions = [...lecture.sessions, ...group.sessions];
+          choices.push({ ...group, sessions, parsedSessions: sessions, mask: lecture.mask | group.mask,
+            complete: group.complete && lecture.complete,
+            lecturers: [...new Set([...lecture.lecturers, ...group.lecturers])],
+            seatsLeft: group.seatsLeft == null || lecture.seatsLeft == null ? null : Math.min(group.seatsLeft, lecture.seatsLeft),
+            sourceIds: [lecture.id, group.id], campus: [...new Set([lecture.campus, group.campus])].filter(Boolean).join(", "),
+            components: [lecture, group] });
+        } else choices.push(group);
       }
+      for (const choice of choices) {
+        // Administrative class rows and joint choices can repeat the same lecture.
+        choice.sessions = [...new Map(choice.sessions.map(s => [
+          [s.thu,s.startPeriod,s.endPeriod,s.startDate,s.endDate,(s.explicitWeeks||[]).join(",")].join("|"), s
+        ])).values()];
+        choice.parsedSessions = choice.sessions;
+      }
+      course.groups = choices.sort((a, b) => a.id.localeCompare(b.id));
     }
+    return [...courses.values()].sort((a, b) => a.courseId.localeCompare(b.courseId));
+  }
 
-    return Math.max(0, Math.round(score * 10) / 10);
+
+  const WEIGHTS = { early: 2, late: 2, weekend: 5, campusSwitch: 8, gaps: 2, daysOnCampus: 2, preferredLecturer: 5, daysOff: 5 };
+  /** @typedef {{hard:{onlyAvailable:boolean,campuses:string[],forbiddenDays:number[],forbiddenPeriods:{day:number,from:number,to:number}[],excludeLecturers:string[],requireLecturers:Object,mustInclude:string[],excludeGroups:string[],pinnedGroups:string[],maxPeriodsPerDay?:number,maxConsecutivePeriods?:number},soft:{weights:Object,preferLecturers:string[],preferDaysOff:number[]}} Constraints */
+  function defaultConstraints() {
+    return { hard: { onlyAvailable: true, campuses: [], forbiddenDays: [], forbiddenPeriods: [], excludeLecturers: [], requireLecturers: {}, mustInclude: [], excludeGroups: [], pinnedGroups: [] },
+      soft: { weights: { ...WEIGHTS }, preferLecturers: [], preferDaysOff: [] } };
+  }
+  function migratePreferences(prefs = {}, pins = []) {
+    const c = defaultConstraints();
+    c.hard.onlyAvailable = prefs.onlyAvailable ?? true;
+    c.hard.campuses = prefs.campusFilter && prefs.campusFilter !== "ALL" ? [prefs.campusFilter] : [];
+    c.hard.pinnedGroups = pins.map(p => typeof p === "string" ? p : [p.ma_mon,p.nhom_to,p.to || ""].join("|"));
+    c.soft.weights = { ...WEIGHTS, early: prefs.avoidEarly ? 2 : 0, weekend: prefs.avoidWeekend ? 5 : 0,
+      campusSwitch: prefs.sameCampus ? 8 : 0, gaps: prefs.compactSchedule ? 2 : 0 };
+    return c;
+  }
+
+  function calculateScheduleScore(plan, constraints = {}) {
+    const c = constraints.soft ? constraints : migratePreferences(constraints);
+    const weights = { ...WEIGHTS, ...c.soft.weights };
+    const sessions = plan.flatMap(g => (g.sessions || g.parsedSessions || []).map(s => ({ s, g })));
+    const knownDates = sessions.flatMap(({s}) => s.dates || exactSession(s, s.termStart || s.startDate).dates);
+    const weeks = new Map();
+    for (const {s,g} of sessions) for (const date of s.dates || exactSession(s,s.termStart || s.startDate).dates) {
+      const week = startOfWeek(date);
+      if (!weeks.has(week)) weeks.set(week,new Map());
+      const days = weeks.get(week);
+      if (!days.has(s.thu)) days.set(s.thu, { periods:new Set(), campuses:new Set() });
+      const day = days.get(s.thu);
+      for (let p=s.startPeriod;p<=s.endPeriod;p++) day.periods.add(p);
+      for (const campus of String(g.campus || g.co_so || "").split(/,\s*/).filter(Boolean)) day.campuses.add(campus);
+    }
+    // Include empty weeks inside the selected plan's date horizon.
+    if (knownDates.length) for (let week=startOfWeek(Math.min(...knownDates));week<=Math.max(...knownDates);week=addDays(week,7)) {
+      if (!weeks.has(week)) weeks.set(week,new Map());
+    }
+    const samples = Object.fromEntries(Object.keys(WEIGHTS).map(k => [k,[]]));
+    const lecturerNames = plan.flatMap(g => Array.isArray(g.lecturers) ? g.lecturers : String(g.lecturers || "").split(", "));
+    for (const days of weeks.values()) {
+      const v = Object.fromEntries(Object.keys(WEIGHTS).map(k => [k,0]));
+      v.daysOnCampus = days.size;
+      v.preferredLecturer = (c.soft.preferLecturers || []).filter(name => !lecturerNames.includes(name)).length;
+      for (const [thu,day] of days) {
+        const ps=[...day.periods].sort((a,b)=>a-b);
+        v.early += ps.filter(p=>p<=2).length;
+        v.late += ps.filter(p=>p>=13).length;
+        v.weekend += thu>=7 ? 1 : 0;
+        v.gaps += ps.length ? ps.at(-1)-ps[0]+1-ps.length : 0;
+        v.campusSwitch += Math.max(0,day.campuses.size-1);
+        v.daysOff += (c.soft.preferDaysOff || []).includes(thu) ? 1 : 0;
+      }
+      for (const key of Object.keys(samples)) samples[key].push(v[key]);
+    }
+    const parts = {};
+    for (const [key,values] of Object.entries(samples)) {
+      const mean=values.length ? values.reduce((a,b)=>a+b,0)/values.length : 0;
+      const worst=values.length ? Math.max(...values) : 0;
+      const value=0.75*mean+0.25*worst;
+      parts[key]={ value, penalty:value*Math.max(0,Number(weights[key]) || 0) };
+    }
+    return { total: Math.max(0,Math.round((100-Object.values(parts).reduce((n,p)=>n+p.penalty,0))*100)/100), parts };
   }
 
   function canAddGroup(plan, candidate) {
@@ -178,7 +351,7 @@
         for (const candidate of subjectGroups) {
           if (!canAddGroup(partial.plan, candidate)) continue;
           const plan = partial.plan.concat(candidate);
-          next.push({ plan, localScore: calculateScheduleScore(plan, prefs) });
+          next.push({ plan, localScore: calculateScheduleScore(plan, prefs).total });
         }
       }
 
@@ -201,6 +374,200 @@
 
   function groupLabel(group) {
     return `${group.ma_mon || "?"}-N${group.nhom_to || "?"}${group.to ? `-T${group.to}` : ""}`;
+  }
+
+  /** @typedef {{status:"ok"|"no_solution"|"timeout",schedules:Object[],stats:{nodes:number,pruned:number,ms:number,exact:boolean,cancelled?:boolean}} SolveResult */
+  function planKey(plan) { return plan.map(g => g.id).sort().join("~"); }
+  function scoreTotal(plan, constraints) {
+    const score = calculateScheduleScore(plan, constraints);
+    return typeof score === "number" ? score : score.total;
+  }
+
+  function hardAllows(group, hard = {}) {
+    if (hard.onlyAvailable && !(group.seatsLeft > 0)) return false;
+    const components = group.components || [group];
+    if (hard.campuses?.length && components.some(g => !g.campus.split(/,\s*/).every(c => hard.campuses.includes(c)))) return false;
+    if (hard.excludeGroups?.some(id => group.sourceIds?.includes(id) || id === group.id)) return false;
+    const pins = (hard.pinnedGroups || []).filter(id => id.split("|")[0] === group.courseId);
+    if (pins.some(id => !(group.sourceIds || [group.id]).includes(id))) return false;
+    if ((hard.excludeLecturers || []).some(name => group.lecturers.includes(name))) return false;
+    if ((hard.requireLecturers?.[group.courseId] || []).some(name => !group.lecturers.includes(name))) return false;
+    return group.sessions.every(s => !hard.forbiddenDays?.includes(s.thu) &&
+      !(hard.forbiddenPeriods || []).some(p => p.day === s.thu && p.from <= s.endPeriod && s.startPeriod <= p.to));
+  }
+
+  function dayLimitsAllow(plan, hard) {
+    if (!hard.maxPeriodsPerDay && !hard.maxConsecutivePeriods) return true;
+    const days = new Map();
+    for (const g of plan) for (const s of g.sessions) for (const date of s.dates) {
+      if (!days.has(date)) days.set(date, new Set());
+      for (let p = s.startPeriod; p <= s.endPeriod; p++) days.get(date).add(p);
+    }
+    for (const periods of days.values()) {
+      if (hard.maxPeriodsPerDay && periods.size > hard.maxPeriodsPerDay) return false;
+      let run = 0, previous = -1;
+      for (const p of [...periods].sort((a,b) => a-b)) {
+        run = p === previous + 1 ? run + 1 : 1; previous = p;
+        if (hard.maxConsecutivePeriods && run > hard.maxConsecutivePeriods) return false;
+      }
+    }
+    return true;
+  }
+
+  // A worst-first heap holds only retained diverse plans.
+  function topPlans(k, minDiff) {
+    let heap = [];
+    const compare = (a,b) => b.localScore - a.localScore || a.key.localeCompare(b.key);
+    const different = (a,b) => a.plan.filter(g => !b.plan.some(other => other.id === g.id)).length;
+    function rebuild() {
+      for (let i = (heap.length >> 1) - 1; i >= 0; i--) {
+        let parent = i;
+        while (true) {
+          let worst = parent;
+          for (const child of [parent * 2 + 1, parent * 2 + 2]) if (child < heap.length && compare(heap[child], heap[worst]) > 0) worst = child;
+          if (worst === parent) break;
+          [heap[parent],heap[worst]] = [heap[worst],heap[parent]]; parent = worst;
+        }
+      }
+    }
+    return {
+      add(item) {
+        const similar = heap.filter(p => different(item,p) < minDiff || p.key === item.key);
+        if (similar.some(p => compare(p,item) <= 0)) return;
+        heap = heap.filter(p => !similar.includes(p));
+        heap.push(item); rebuild();
+        if (heap.length > k) { heap[0] = heap.pop(); rebuild(); }
+      },
+      bound(upper, key) { return heap.length === k && (upper < heap[0].localScore || (upper === heap[0].localScore && key.localeCompare(heap[0].key) >= 0)); },
+      worstScore() { return heap.length === k ? heap[0].localScore : -Infinity; },
+      sorted() { return heap.slice().sort(compare); }
+    };
+  }
+
+  // Admissible upper bound using strictly non-decreasing per-week penalties.
+  function partialUpperBound(plan, constraints, totalWeeks) {
+    const c = constraints.soft ? constraints : migratePreferences(constraints);
+    const weights = { ...WEIGHTS, ...c.soft.weights };
+    const weeks = new Map();
+    for (const g of plan) {
+      for (const s of g.sessions || g.parsedSessions || []) {
+        for (const date of s.dates || []) {
+          const week = startOfWeek(date);
+          if (!weeks.has(week)) weeks.set(week, new Map());
+          const days = weeks.get(week);
+          if (!days.has(s.thu)) days.set(s.thu, { periods: new Set(), campuses: new Set() });
+          const day = days.get(s.thu);
+          for (let p = s.startPeriod; p <= s.endPeriod; p++) day.periods.add(p);
+          for (const campus of String(g.campus || g.co_so || "").split(/,\s*/).filter(Boolean)) day.campuses.add(campus);
+        }
+      }
+    }
+    if (!weeks.size) return 100;
+    const sums = { early: 0, late: 0, weekend: 0, campusSwitch: 0, daysOnCampus: 0, daysOff: 0 };
+    const maxs = { early: 0, late: 0, weekend: 0, campusSwitch: 0, daysOnCampus: 0, daysOff: 0 };
+    const preferDaysOff = c.soft.preferDaysOff || [];
+    for (const days of weeks.values()) {
+      let early = 0, late = 0, weekend = 0, campusSwitch = 0, daysOff = 0;
+      const daysOnCampus = days.size;
+      for (const [thu, day] of days) {
+        for (const p of day.periods) { if (p <= 2) early++; if (p >= 13) late++; }
+        if (thu >= 7) weekend++;
+        if (day.campuses.size > 1) campusSwitch += day.campuses.size - 1;
+        if (preferDaysOff.includes(thu)) daysOff++;
+      }
+      const cur = { early, late, weekend, campusSwitch, daysOnCampus, daysOff };
+      for (const key of Object.keys(sums)) {
+        sums[key] += cur[key];
+        if (cur[key] > maxs[key]) maxs[key] = cur[key];
+      }
+    }
+    const denom = Math.max(1, totalWeeks, weeks.size);
+    let minPenalty = 0;
+    for (const key of Object.keys(sums)) {
+      const w = Math.max(0, Number(weights[key]) || 0);
+      if (w > 0) minPenalty += (0.75 * (sums[key] / denom) + 0.25 * maxs[key]) * w;
+    }
+    return Math.max(0, 100 - minPenalty);
+  }
+
+  function* solveSteps(courses, constraints = {}, options = {}) {
+    const started = performance.now(), stats = { nodes: 0, pruned: 0, ms: 0, exact: true };
+    const hard = constraints.hard || {};
+    const k = Math.max(1, options.k || 10), minDiff = Math.max(0, options.minDiff ?? 2);
+    const top = topPlans(k, minDiff);
+    const incomplete = courses.some(c => c.groups.some(g => !g.complete));
+    const filtered = courses.map(c => {
+      const scored = c.groups.filter(g => g.complete && hardAllows(g, hard))
+        .map(g => ({ g, s: scoreTotal([g], constraints) }))
+        .sort((a, b) => b.s - a.s || a.g.id.localeCompare(b.g.id))
+        .map(x => x.g);
+      return { ...c, groups: scored };
+    }).sort((a,b) => a.groups.length - b.groups.length || a.courseId.localeCompare(b.courseId));
+    const allDates = filtered.flatMap(c => c.groups.flatMap(g => g.sessions.flatMap(s => s.dates || [])));
+    const totalWeeks = allDates.length
+      ? Math.max(1, weekIndex(Math.max(...allDates), startOfWeek(Math.min(...allDates))) + 1)
+      : 1;
+    const requiredIds = [...(hard.mustInclude || []), ...(hard.pinnedGroups || []).map(id => id.split("|")[0])];
+    const mustMissing = requiredIds.some(id => !courses.some(c => c.courseId === id));
+    const budget = options.timeBudgetMs ?? 1500;
+    let stopped = false;
+    function* visit(index, plan, mask) {
+      stats.nodes++;
+      if (stats.nodes % 128 === 1) {
+        if (options.signal?.aborted || performance.now() - started >= budget) { stopped = true; return; }
+      }
+      if (stats.nodes % (options.yieldEvery || 5000) === 0) yield;
+      if (options.signal?.aborted) { stopped = true; return; }
+      if (index === filtered.length) {
+        const localScore = scoreTotal(plan, constraints);
+        top.add({ plan: plan.slice(), localScore, key: planKey(plan), aiScore: null, aiReason: "" });
+        return;
+      }
+      const worst = top.worstScore();
+      if (worst > -Infinity && plan.length > 0) {
+        const upper = partialUpperBound(plan, constraints, totalWeeks);
+        if (upper + 0.02 < worst) { stats.pruned++; return; }
+      }
+      for (const group of filtered[index].groups) {
+        if ((mask & group.mask) !== 0n || !dayLimitsAllow([...plan, group], hard)) { stats.pruned++; continue; }
+        const nextMask = mask | group.mask;
+        if (filtered.slice(index + 1).some(c => !c.groups.some(g => (nextMask & g.mask) === 0n && dayLimitsAllow([...plan,group,g],hard)))) {
+          stats.pruned++; continue;
+        }
+        yield* visit(index + 1, [...plan, group], nextMask);
+        if (stopped) return;
+      }
+    }
+    if (!mustMissing && filtered.every(c => c.groups.length)) yield* visit(0, [], 0n);
+    stats.ms = performance.now() - started;
+    stats.exact = !stopped && !incomplete;
+    stats.cancelled = Boolean(options.signal?.aborted);
+    const schedules = top.sorted().map((p,id) => ({ ...p, id }));
+    return { status: stats.exact ? (schedules.length ? "ok" : "no_solution") : "timeout", schedules, stats,
+      incompleteData: incomplete };
+  }
+
+  function solve(courses, constraints = {}, options = {}) {
+    const steps = solveSteps(courses, constraints, options);
+    let step; do { step = steps.next(); } while (!step.done);
+    return step.value;
+  }
+  async function solveAsync(courses, constraints = {}, options = {}) {
+    const steps = solveSteps(courses, constraints, options);
+    while (true) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  }
+  function solveApprox(courses, constraints = {}, options = {}) {
+    const size = courses.reduce((n,c) => n * c.groups.length, 1);
+    if (size <= (options.approxThreshold ?? 1e8)) return solve(courses,constraints,options);
+    const started = performance.now();
+    const groups = courses.map(c => c.groups.filter(g => g.complete && hardAllows(g, constraints.hard)));
+    const schedules = generateRankedCombinations(groups, constraints, { maxResults: options.k || 10 })
+      .filter(p => dayLimitsAllow(p.plan, constraints.hard || {}));
+    return { status: schedules.length ? "ok" : "timeout", schedules, stats: { nodes: 0, pruned: 0, ms: performance.now()-started, exact: false } };
   }
 
   function explainConflicts(subjectGroupsList, limit = 3) {
@@ -243,28 +610,9 @@
     return selected;
   }
 
-  function escapeIcs(value) {
-    return String(value ?? "")
-      .replace(/\\/g, "\\\\")
-      .replace(/\r?\n/g, "\\n")
-      .replace(/,/g, "\\,")
-      .replace(/;/g, "\\;");
-  }
-
   function toIcsDate(timestamp) {
     const date = new Date(timestamp);
     return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
-  }
-
-  function toIcsDateTime(timestamp, hour, minute) {
-    return `${toIcsDate(timestamp)}T${String(hour).padStart(2, "0")}${String(minute).padStart(2, "0")}00`;
-  }
-
-  function getPeriodTimeRange(startPeriod, endPeriod) {
-    const startSlot = PERIOD_TIMES[startPeriod];
-    const endSlot = PERIOD_TIMES[endPeriod];
-    if (!startSlot || !endSlot) return null;
-    return { start: startSlot.start, end: endSlot.end };
   }
 
   function addDays(timestamp, days) {
@@ -301,7 +649,8 @@
     if (!Number.isFinite(session?.startDate) || !Number.isFinite(session?.endDate)) return true;
     const dayOffset = session.thu === 8 ? 6 : session.thu - 2;
     const occurrenceDate = addDays(weekStart, dayOffset);
-    return occurrenceDate >= session.startDate && occurrenceDate <= session.endDate;
+    const dates = session.dates || exactSession(session, session.termStart ?? startOfWeek(session.startDate)).dates;
+    return dates.some(date => toIcsDate(date) === toIcsDate(occurrenceDate));
   }
 
   function firstMatchingDay(startTimestamp, thu) {
@@ -311,78 +660,23 @@
     return addDays(startTimestamp, offset);
   }
 
-  function buildIcs(plan) {
-    const lines = [
-      "BEGIN:VCALENDAR",
-      "VERSION:2.0",
-      "PRODID:-//PTIT Smart Scheduler//VI",
-      "CALSCALE:GREGORIAN",
-      "METHOD:PUBLISH",
-      "X-WR-CALNAME:PTIT Smart Scheduler",
-      "X-WR-TIMEZONE:Asia/Ho_Chi_Minh",
-      "BEGIN:VTIMEZONE",
-      "TZID:Asia/Ho_Chi_Minh",
-      "BEGIN:STANDARD",
-      "TZOFFSETFROM:+0700",
-      "TZOFFSETTO:+0700",
-      "TZNAME:+07",
-      "DTSTART:19700101T000000",
-      "END:STANDARD",
-      "END:VTIMEZONE"
-    ];
-    let eventCount = 0;
-    let skippedSessions = 0;
-    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
-
-    for (const group of plan || []) {
-      for (let sessionIndex = 0; sessionIndex < (group.parsedSessions || []).length; sessionIndex++) {
-        const session = group.parsedSessions[sessionIndex];
-        if (!Number.isFinite(session.startDate) || !Number.isFinite(session.endDate)) {
-          skippedSessions++;
-          continue;
-        }
-
-        const timeRange = getPeriodTimeRange(session.startPeriod, session.endPeriod);
-        let occurrence = firstMatchingDay(session.startDate, session.thu);
-        let weekIndex = 0;
-        while (occurrence <= session.endDate) {
-          const summary = `[Tiết ${session.startPeriod}-${session.endPeriod}] ${group.ma_mon} - ${group.ten_mon}`;
-          const description = `Nhóm ${group.nhom_to}${group.to ? `, tổ ${group.to}` : ""}; GV: ${group.lecturers || "Chưa rõ"}; Cơ sở: ${group.co_so || "Chưa rõ"}`;
-          const dtStart = timeRange
-            ? `DTSTART;TZID=Asia/Ho_Chi_Minh:${toIcsDateTime(occurrence, timeRange.start[0], timeRange.start[1])}`
-            : `DTSTART;VALUE=DATE:${toIcsDate(occurrence)}`;
-          const dtEnd = timeRange
-            ? `DTEND;TZID=Asia/Ho_Chi_Minh:${toIcsDateTime(occurrence, timeRange.end[0], timeRange.end[1])}`
-            : `DTEND;VALUE=DATE:${toIcsDate(addDays(occurrence, 1))}`;
-          lines.push(
-            "BEGIN:VEVENT",
-            `UID:${escapeIcs(`${group.ma_mon}-${group.nhom_to}-${group.to || "0"}-${sessionIndex}-${weekIndex}@ptit-smart-scheduler`)}`,
-            `DTSTAMP:${stamp}`,
-            dtStart,
-            dtEnd,
-            `SUMMARY:${escapeIcs(summary)}`,
-            `DESCRIPTION:${escapeIcs(description)}`,
-            `LOCATION:${escapeIcs(group.phong || group.co_so || "")}`,
-            "END:VEVENT"
-          );
-          eventCount++;
-          weekIndex++;
-          occurrence = addDays(occurrence, 7);
-        }
-      }
-    }
-
-    lines.push("END:VCALENDAR");
-    return { content: lines.join("\r\n"), eventCount, skippedSessions };
-  }
-
   return {
     DAY_NAMES,
     PERIOD_TIMES,
-    getPeriodTimeRange,
     parseVnDate,
     formatVnDate,
     parseTkbString,
+    sessionMask,
+    startOfWeek,
+    normalizeCourses,
+    normalizeText,
+    validateCoursePayload,
+    resolveLecturer,
+    solve,
+    solveAsync,
+    solveApprox,
+    defaultConstraints,
+    migratePreferences,
     getSessionConflict,
     isConflict,
     calculateScheduleScore,
@@ -390,7 +684,6 @@
     explainConflicts,
     selectCandidatesForAI,
     getScheduleWeeks,
-    sessionOccursInWeek,
-    buildIcs
+    sessionOccursInWeek
   };
 });

@@ -1,6 +1,6 @@
 (function () {
   const TARGET_API = "w-locdsnhomto";
-  let isFetchingPages = false;
+  let batchVersion = 0;
 
   function uniqueBy(items, getKey) {
     const seen = new Set();
@@ -30,89 +30,61 @@
   }
 
   async function fetchSinglePage(fullUrl, authHeader, reqBody, page) {
-    const nextBody = JSON.parse(JSON.stringify(reqBody));
-    nextBody.additional.paging.page = page;
-
-    const headers = { "Content-Type": "application/json" };
-    if (authHeader) headers["Authorization"] = authHeader;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    try {
-      // Dùng fetch gốc để request phân trang nội bộ không bị hook lần nữa
-      // và không phát tạm dữ liệu chỉ có một trang sang overlay.
-      const res = await origFetch.call(window, fullUrl, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(nextBody),
-        credentials: "include",
-        signal: controller.signal
-      });
-      if (!res.ok) throw new Error(`Trang ${page} trả về HTTP ${res.status}`);
-      return await res.json();
-    } finally {
-      clearTimeout(timer);
+    const nextBody=structuredClone(reqBody);nextBody.additional.paging.page=page;
+    for(let attempt=0;attempt<3;attempt++){
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+      try{
+        const res=await origFetch.call(window,fullUrl,{
+          method:"POST",headers:{"Content-Type":"application/json",...(authHeader?{Authorization:authHeader}:{})},
+          body:JSON.stringify(nextBody),credentials:"include",signal:controller.signal
+        });
+        if(!res.ok){
+          const error=new Error("HTTP "+res.status);
+          error.retryable=res.status===429||res.status>=500;throw error;
+        }
+        const data=await res.json();
+        if(data?.code!==200||!Array.isArray(data?.data?.ds_nhom_to))throw Object.assign(new Error("Invalid page"),{retryable:false});
+        return data.data;
+      }catch(error){
+        if(attempt===2||error.retryable!==true)throw error;
+      }finally{clearTimeout(timer);}
+      await new Promise(resolve=>setTimeout(resolve,500*2**attempt));
     }
   }
 
   async function processAndSave(json, authHeader, reqBodyStr, fullUrl) {
-    if (json?.code !== 200 || !json?.data?.ds_nhom_to) return;
-
-    let allNhomTo = [...json.data.ds_nhom_to];
-    let allMonHoc = [...(json.data.ds_mon_hoc || [])];
-    const totalPages = json.data.total_pages || 1;
-
-    // Tự động tải song song nốt các trang tiếp theo (ví dụ page 2..totalPages)
-    if (totalPages > 1 && reqBodyStr && !isFetchingPages) {
-      try {
-        const reqBody = typeof reqBodyStr === "string" ? JSON.parse(reqBodyStr) : reqBodyStr;
-        const currentPage = reqBody?.additional?.paging?.page || 1;
-
-        if (currentPage === 1 && reqBody?.additional?.paging) {
-          isFetchingPages = true;
-          const pageNumbers = [];
-          for (let p = 2; p <= totalPages; p++) pageNumbers.push(p);
-
-          const pageResults = await Promise.all(
-            pageNumbers.map((p) => fetchSinglePage(fullUrl, authHeader, reqBody, p))
-          );
-
-          for (const nextJson of pageResults) {
-            if (nextJson?.data?.ds_nhom_to) {
-              allNhomTo = allNhomTo.concat(nextJson.data.ds_nhom_to);
-            }
-            if (nextJson?.data?.ds_mon_hoc) {
-              allMonHoc = allMonHoc.concat(nextJson.data.ds_mon_hoc);
-            }
-          }
-
-          allNhomTo = uniqueBy(
-            allNhomTo,
-            (item) => `${item.ma_mon}|${item.nhom_to}|${item.to || ""}|${item.lop || ""}|${item.tkb || ""}`
-          );
-          allMonHoc = uniqueBy(
-            allMonHoc,
-            (item) => String(item.ma_mon || item.id || JSON.stringify(item))
-          );
-          isFetchingPages = false;
+    if(json?.code!==200||!Array.isArray(json?.data?.ds_nhom_to))return;
+    const parsedUrl=new URL(fullUrl,location.origin);
+    if(parsedUrl.origin!==location.origin||parsedUrl.pathname!=="/api/dkmh/w-locdsnhomto")return;
+    const version=++batchVersion,failedPages=[];
+    const totalPages=Math.max(1,Math.min(100,Number(json.data.total_pages)||1));
+    let body;
+    try{body=typeof reqBodyStr==="string"?JSON.parse(reqBodyStr):reqBodyStr;}catch{}
+    const currentPage=Number(body?.additional?.paging?.page)||1;
+    const pages=new Map([[currentPage,json.data]]);
+    if(totalPages>1&&body?.additional?.paging){
+      const queue=Array.from({length:totalPages},(_,i)=>i+1).filter(p=>p!==currentPage);
+      let cursor=0;
+      await Promise.all(Array.from({length:Math.min(3,queue.length)},async()=>{
+        while(cursor<queue.length){
+          const page=queue[cursor++];
+          try{pages.set(page,await fetchSinglePage(parsedUrl.href,authHeader,body,page));}
+          catch{failedPages.push(page);}
+          if(version!==batchVersion)return;
         }
-      } catch (e) {
-        isFetchingPages = false;
-        console.error("[PTIT Scheduler] Lỗi tải trang phụ:", e);
-      }
+      }));
+    }else if(totalPages>1){
+      for(let p=1;p<=totalPages;p++)if(p!==currentPage)failedPages.push(p);
     }
-
-    window.postMessage(
-      {
-        type: "PTIT_COURSES_DATA",
-        payload: {
-          ds_nhom_to: allNhomTo,
-          ds_mon_hoc: allMonHoc,
-          updatedAt: Date.now()
-        }
-      },
-      window.location.origin
-    );
+    if(version!==batchVersion)return;
+    const values=[...pages].sort((a,b)=>a[0]-b[0]).map(([,data])=>data);
+    const fetchedAt=Date.now();
+    window.postMessage({type:"PTIT_COURSES_DATA",payload:{
+      ds_nhom_to:uniqueBy(values.flatMap(v=>v.ds_nhom_to),g=>[g.ma_mon,g.nhom_to,g.to||"",g.lop||"",g.tkb||""].join("|")),
+      ds_mon_hoc:uniqueBy(values.flatMap(v=>v.ds_mon_hoc||[]),g=>String(g.ma_mon||g.id||JSON.stringify(g))),
+      fetchedAt,updatedAt:fetchedAt,totalPages,failedPages:failedPages.sort((a,b)=>a-b),
+      partial:failedPages.length>0||Number(json.data.total_pages)>100
+    }},location.origin);
   }
 
   // 1. Hook XMLHttpRequest (Axios / XHR)

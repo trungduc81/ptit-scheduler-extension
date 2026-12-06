@@ -1,16 +1,12 @@
-﻿{
+{
   "manifest_version": 3,
-  "name": "PTIT Smart Scheduler (AI Edition)",
-  "version": "3.1.0",
-  "description": "Nhúng trực tiếp bảng xếp thời khóa biểu thông minh tích hợp Gemini AI",
+  "name": "PTIT Scheduler",
+  "version": "3.3.0",
+  "description": "Nhúng trực tiếp bảng ma trận và bộ lọc xếp thời khóa biểu thông minh cho PTIT",
   "permissions": ["storage"],
   "host_permissions": [
-    "https://dkmh.ptit.edu.vn/*",
-    "https://generativelanguage.googleapis.com/*"
+    "https://dkmh.ptit.edu.vn/*"
   ],
-  "background": {
-    "service_worker": "background.js"
-  },
   "content_scripts": [
     {
       "matches": ["https://dkmh.ptit.edu.vn/*"],
