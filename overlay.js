@@ -463,6 +463,31 @@
       }
       .filter-summary-tag button:disabled { opacity: 0.3; cursor: not-allowed; }
       .filter-summary-tag button:hover:not(:disabled) { opacity: 0.7; }
+      .analysis-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 12px;
+      }
+      .analysis-empty {
+        font-size: 11.5px;
+        color: #868e96;
+        font-style: italic;
+      }
+      .analysis-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 3px 0;
+        border-bottom: 1px solid #f1f3f5;
+      }
+      .analysis-row:last-child { border-bottom: none; }
+      .analysis-name { color: #212529; font-weight: 500; }
+      .analysis-meta { color: #868e96; font-size: 11px; margin-left: 4px; font-weight: 400; }
+      .analysis-penalty { font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .analysis-penalty.zero { color: #14532d; }
+      .analysis-penalty.neg { color: #b91c1c; }
     </style>
 
     <div id="inlineShell">
@@ -558,6 +583,16 @@
                   <select id="softFilterSelect" aria-label="Chọn thứ muốn nghỉ" hidden></select>
                   <input type="text" id="softFilterText" list="lecturerDatalist" placeholder="Nhập tên giảng viên..." hidden />
                   <button id="addSoftFilterBtn" class="primary">+ Thêm</button>
+                </div>
+              </div>
+
+              <div class="filter-box">
+                <div class="filter-box-title">
+                  <span>Bảng phân tích</span>
+                  <small id="analysisMeta"></small>
+                </div>
+                <div id="analysisList" class="analysis-list">
+                  <span class="analysis-empty">Bấm nút Lọc hoặc chọn nhóm trên bảng để xem phân tích điểm.</span>
                 </div>
               </div>
             </div>
@@ -950,6 +985,7 @@
       renderMatrix([]);
       $("planInfo").textContent = "Bấm trực tiếp vào nhóm lớp trong bảng ĐKMH hoặc bấm Lọc";
       renderDetailsList([]);
+      renderAnalysis([], null);
       $("filterHint").textContent = getAllTaggedSubjectCodes().length ? "Bấm nút Lọc để xếp lịch tự động" : "";
       return;
     }
@@ -958,6 +994,7 @@
       ? `Đang hiển thị ${pinnedGroups.length} nhóm đã bấm · TRÙNG ${conflictCells} ô`
       : `Đang hiển thị ${pinnedGroups.length} nhóm đã bấm trên bảng PTIT`;
     renderDetailsList(pinnedGroups);
+    renderAnalysis(pinnedGroups, null);
     $("filterHint").textContent = "Đã gắn tag môn — bấm Lọc để xếp lịch tối ưu";
   }
 
@@ -1370,6 +1407,84 @@
     }
   }
 
+  function formatAnalysisDetail(key, part) {
+    if (key === "preferredLecturer") {
+      const total = (constraintsState.soft.preferLecturers || []).length;
+      const missing = Math.round(part.value || 0);
+      const matched = Math.max(0, total - missing);
+      return `đạt ${matched}/${total} GV`;
+    }
+    const v = Number(part.value || 0);
+    const valStr = Number.isInteger(v) ? String(v) : v.toFixed(1);
+    if (key === "daysOnCampus") return `${valStr} ngày/tuần`;
+    if (key === "gaps") return `${valStr} tiết trống/tuần`;
+    if (key === "weekend") return `${valStr} ngày T7–CN/tuần`;
+    if (key === "avoidPeriods") return `${valStr} tiết tránh/tuần`;
+    if (key === "daysOff") return `${valStr} ngày dính/tuần`;
+    return valStr;
+  }
+
+  function renderAnalysis(plan, scheduleItem) {
+    const list = $("analysisList");
+    const meta = $("analysisMeta");
+    if (!list || !meta) return;
+    list.replaceChildren();
+
+    if (!plan || !plan.length) {
+      meta.textContent = "";
+      const empty = document.createElement("span");
+      empty.className = "analysis-empty";
+      empty.textContent = "Bấm nút Lọc hoặc chọn nhóm trên bảng để xem phân tích điểm.";
+      list.appendChild(empty);
+      return;
+    }
+
+    const totalCredits = plan.reduce((sum, g) => sum + (Number(g.so_tc) || 0), 0);
+    let scoreTotal = scheduleItem?.localScore;
+    let parts = scheduleItem?.parts;
+    if (!parts || typeof scoreTotal !== "number") {
+      const scored = Core.calculateScheduleScore(plan, constraintsState, {
+        scoringWeeks: Core.computeScoringWeeks(courseCatalog.length ? courseCatalog : plan)
+      });
+      scoreTotal = scored.total;
+      parts = scored.parts;
+    }
+
+    const tcPart = totalCredits > 0 ? ` · ${totalCredits} TC` : "";
+    meta.textContent = `Điểm ${scoreTotal.toFixed(1)}/100${tcPart}`;
+
+    if (!softPriorityOrder.length) {
+      const empty = document.createElement("span");
+      empty.className = "analysis-empty";
+      empty.textContent = "Chưa bật tiêu chí Lọc mềm (mặc định 100.0/100).";
+      list.appendChild(empty);
+      return;
+    }
+
+    softPriorityOrder.forEach((key, idx) => {
+      const part = parts?.[key];
+      if (!part) return;
+      const row = document.createElement("div");
+      row.className = "analysis-row";
+
+      const left = document.createElement("span");
+      left.className = "analysis-name";
+      left.textContent = `#${idx + 1} ${weightLabels[key] || key}`;
+      const detail = document.createElement("span");
+      detail.className = "analysis-meta";
+      detail.textContent = `(${formatAnalysisDetail(key, part)})`;
+      left.appendChild(detail);
+
+      const pen = Number(part.penalty || 0);
+      const right = document.createElement("span");
+      right.className = "analysis-penalty " + (pen < 0.05 ? "zero" : "neg");
+      right.textContent = pen < 0.05 ? "0.0đ" : `−${pen.toFixed(1)}đ`;
+
+      row.append(left, right);
+      list.appendChild(row);
+    });
+  }
+
   function resolvePinnedGroupsFromCatalog() {
     const resolved = [];
     for (const item of webSelectedGroups) {
@@ -1543,6 +1658,7 @@
       renderMatrix([]);
       $("planInfo").textContent = "Chưa có môn nào được gắn tag để lọc!";
       $("selectedDetails").replaceChildren();
+      renderAnalysis([], null);
       $("filterHint").textContent = "";
       return;
     }
@@ -1582,6 +1698,7 @@
         : "Chưa tìm được lịch trong thời gian cho phép.";
     }
     renderDetailsList([]);
+    renderAnalysis([], null);
 
     if (result.status === "no_solution" && typeof Core.diagnoseInfeasibleAsync === "function") {
       const diag = await Core.diagnoseInfeasibleAsync(courses, solveConstraints, {
@@ -1612,6 +1729,7 @@
     info.textContent = `Phương án ${index + 1}/${validSchedules.length} · Điểm ${item.localScore.toFixed(1)}/100`;
     renderMatrix(item.plan);
     renderDetailsList(item.plan);
+    renderAnalysis(item.plan, item);
   }
 
   // =========================================================
