@@ -16,7 +16,7 @@
     },
     {
       "matches": ["https://dkmh.ptit.edu.vn/*"],
-      "js": ["scheduler-core.js", "overlay.js"],
+      "js": ["scheduler-core.js", "command-parser.js", "overlay.js"],
       "run_at": "document_idle"
     }
   ]
