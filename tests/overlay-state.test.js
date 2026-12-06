@@ -2,7 +2,6 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const Core = require("../scheduler-core");
 const UI = require("../overlay-state");
-const { parseCommand } = require("../command-parser");
 
 test("2-step × subject tag removal unpins first, then removes course", () => {
   const s0 = {
@@ -34,33 +33,12 @@ test("10-step Undo stack caps at 10 snapshots and restores deep clones", () => {
   assert.equal(undoStates[0].constraints.hard.maxPeriodsPerDay, 6);
 });
 
-test("applyCommandOpsToState applies parsed ops, updates soft weights, and supports undo/reset", () => {
-  const state = {
-    constraintsState: Core.defaultConstraints(),
-    softPriorityOrder: [],
-    selectedSubjectCodes: new Set(["INT1405", "BAS1150"]),
-    pinnedSubjectCodes: new Set(["INT1405"]),
-    undoStates: []
-  };
-  const parsed = parseCommand("nghỉ thứ 7, ít tiết trống, học ít ngày, bỏ môn INT1405", {
-    courses: [{ courseId: "INT1405", name: "Phân tán" }]
-  });
-  const next = UI.applyCommandOpsToState(state, parsed.ops, Core);
-  assert.equal(next.mutated, true);
-  assert.deepEqual(next.constraintsState.hard.forbiddenDays, [7]);
-  assert.deepEqual(next.softPriorityOrder, ["gaps", "daysOnCampus"]);
-  assert.equal(next.constraintsState.soft.weights.gaps, 8);
-  assert.equal(next.constraintsState.soft.weights.daysOnCampus, 6);
-  assert.equal(next.selectedSubjectCodes.has("INT1405"), false);
-  assert.equal(next.undoStates.length, 1);
-
-  const undone = UI.applyCommandOpsToState(next, [{ op: "undo" }], Core);
-  assert.deepEqual(undone.constraintsState.hard.forbiddenDays, []);
-  assert.deepEqual(undone.softPriorityOrder, []);
-
-  const reset = UI.applyCommandOpsToState(next, [{ op: "resetFilters" }], Core);
-  assert.deepEqual(reset.constraintsState.hard.forbiddenDays, []);
-  assert.deepEqual(reset.softPriorityOrder, []);
+test("syncSoftWeights maps softPriorityOrder to PRIORITY_WEIGHTS", () => {
+  const c = Core.defaultConstraints();
+  UI.syncSoftWeights(c, ["gaps", "daysOnCampus"]);
+  assert.equal(c.soft.weights.gaps, 8);
+  assert.equal(c.soft.weights.daysOnCampus, 6);
+  assert.equal(c.soft.weights.early, 0);
 });
 
 test("buildDataStatusBanner emphasizes stale data when onlyAvailable is enabled and reports failedPages", () => {

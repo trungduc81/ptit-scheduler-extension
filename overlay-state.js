@@ -57,76 +57,6 @@
     return constraintsState;
   }
 
-  function applyCommandOpsToState(state, ops, coreRef = Core) {
-    let constraintsState = JSON.parse(JSON.stringify(state.constraintsState));
-    let softPriorityOrder = (state.softPriorityOrder || []).slice();
-    let selectedSubjectCodes = new Set(state.selectedSubjectCodes || []);
-    let pinnedSubjectCodes = new Set(state.pinnedSubjectCodes || []);
-    let undoStates = (state.undoStates || []).slice();
-    let mutated = false;
-
-    for (const item of ops || []) {
-      if (item.op === "undo") {
-        const popped = popUndo(undoStates);
-        undoStates = popped.undoStates;
-        if (popped.snapshot) {
-          constraintsState = popped.snapshot.constraints;
-          softPriorityOrder = popped.snapshot.softOrder;
-          mutated = true;
-        }
-        continue;
-      }
-      if (!mutated) {
-        undoStates = pushUndo(undoStates, constraintsState, softPriorityOrder);
-        mutated = true;
-      }
-      if (item.op === "resetFilters") {
-        const fresh = coreRef.defaultConstraints();
-        constraintsState.hard = {
-          ...fresh.hard,
-          mustInclude: constraintsState.hard.mustInclude,
-          pinnedGroups: constraintsState.hard.pinnedGroups
-        };
-        constraintsState.soft = fresh.soft;
-        softPriorityOrder = [];
-      } else if (item.op === "setHard") {
-        constraintsState.hard[item.key] = item.value;
-      } else if (item.op === "addHard") {
-        const arr = constraintsState.hard[item.key];
-        if (Array.isArray(arr) && !arr.some((v) => JSON.stringify(v) === JSON.stringify(item.value))) {
-          arr.push(item.value);
-        }
-      } else if (item.op === "removeHard") {
-        const arr = constraintsState.hard[item.key];
-        if (Array.isArray(arr)) {
-          constraintsState.hard[item.key] = arr.filter((v) => JSON.stringify(v) !== JSON.stringify(item.value));
-        }
-      } else if (item.op === "enableSoft") {
-        if (!softPriorityOrder.includes(item.key)) softPriorityOrder.push(item.key);
-      } else if (item.op === "removeSoft") {
-        softPriorityOrder = softPriorityOrder.filter((k) => k !== item.key);
-      } else if (item.op === "addSoft") {
-        const arr = constraintsState.soft[item.key];
-        if (Array.isArray(arr) && !arr.includes(item.value)) arr.push(item.value);
-        const orderKey = item.key === "preferDaysOff" ? "daysOff" : item.key === "preferLecturers" ? "preferredLecturer" : null;
-        if (orderKey && !softPriorityOrder.includes(orderKey)) softPriorityOrder.push(orderKey);
-      } else if (item.op === "dropCourse") {
-        selectedSubjectCodes.delete(item.value);
-        pinnedSubjectCodes.delete(item.value);
-      }
-    }
-
-    syncSoftWeights(constraintsState, softPriorityOrder);
-    return {
-      constraintsState,
-      softPriorityOrder,
-      selectedSubjectCodes,
-      pinnedSubjectCodes,
-      undoStates,
-      mutated
-    };
-  }
-
   function buildDataStatusBanner({ fetchedAt = 0, now = Date.now(), partial = false, failedPages = [], onlyAvailable = false } = {}) {
     const parts = [];
     let level = "ok";
@@ -159,7 +89,6 @@
     popUndo,
     removeSubjectTagStep,
     syncSoftWeights,
-    applyCommandOpsToState,
     buildDataStatusBanner
   };
 });

@@ -18,12 +18,11 @@ Tài liệu này mô tả đầy đủ kiến trúc hệ thống, luồng dữ l
 ### Cấu trúc các file runtime chính
 ```text
 ptit-scheduler-extension/
-├── manifest.json       # Khai báo MV3: inject.js (MAIN) + core, parser, overlay-state, overlay (ISOLATED)
+├── manifest.json       # Khai báo MV3: inject.js (MAIN) + core, overlay-state, overlay (ISOLATED)
 ├── inject.js           # Hook XHR/fetch ở MAIN world, tải đủ các trang w-locdsnhomto, bắn postMessage
 ├── scheduler-core.js   # UMD core (không phụ thuộc DOM): parse TKB, chuẩn hóa, Bitmask, Solver, Scoring, Chẩn đoán vô nghiệm
-├── command-parser.js   # UMD parser lệnh tiếng Việt cục bộ (có dấu/không dấu, không đoán khi mơ hồ)
-├── overlay-state.js    # UMD logic thuần UI: tag 2 nấc, Undo 10 bước, reducer lệnh, banner dữ liệu cũ
-└── overlay.js          # Shadow DOM nhúng nối tiếp trên ĐKMH: Ma trận 20 tuần, Lọc cứng/mềm, Chẩn đoán, Ô lệnh nhanh
+├── overlay-state.js    # UMD logic thuần UI: tag 2 nấc, Undo 10 bước, banner dữ liệu cũ
+└── overlay.js          # Shadow DOM nhúng nối tiếp trên ĐKMH: Ma trận 20 tuần, Lọc cứng/mềm, Tag tổng hợp, Chẩn đoán
 ```
 
 ---
@@ -184,6 +183,5 @@ total     = 100 - sum(penalty_i)          (luôn nằm trong [0, 100], không ch
 ## 6. Tính năng v3.4.0 & Điểm giới hạn kỹ thuật
 1. **Báo cáo dữ liệu thiếu & lớp chưa xếp lịch (`normalizeCourses`):** Lớp có `tkb` rỗng hoặc `"Chưa xếp lịch"` được đánh dấu `complete: true, unscheduled: true, mask: 0n` (không chặn bộ giải); lớp lỗi/thiếu ngày TKB được ghi rõ vào `courses.report.excluded` và hiển thị qua banner cảnh báo mở rộng được.
 2. **Chẩn đoán vô nghiệm (`diagnoseInfeasible`):** Khi `status === "no_solution"`, tự động thử tháo gỡ 1–2 điều kiện tối thiểu trong ngân sách 800ms kèm giải thích trùng lịch giữa các lớp ghim, hiển thị tối đa 3 gợi ý (bấm "Áp dụng" chỉ cập nhật chip qua Undo, không tự chạy bộ giải).
-3. **Lệnh tiếng Việt cục bộ (`command-parser.js`):** Phân tích câu lệnh tiếng Việt có dấu/không dấu thành các thao tác lọc cứng/mềm; trả về `ambiguous` để người dùng chọn khi mơ hồ thay vì tự đoán.
-4. **Đa dạng hóa tham lam:** `topPlans(k, minDiff)` lọc đa dạng theo thứ tự duyệt DFS chứ không giải bài toán tối ưu tập đa dạng toàn cục.
-5. **Kiểm thử & Hiệu năng:** Chạy `npm test` (Node ≥ 22, không cần cài package), chạy `node bench/solver-bench.js` (xem `docs/PERF.md`), và xem checklist kiểm thử thủ công tại `docs/MANUAL_TEST.md`.
+3. **Đa dạng hóa tham lam:** `topPlans(k, minDiff)` lọc đa dạng theo thứ tự duyệt DFS chứ không giải bài toán tối ưu tập đa dạng toàn cục.
+4. **Kiểm thử & Hiệu năng:** Chạy `npm test` (Node ≥ 22, không cần cài package), chạy `node bench/solver-bench.js` (xem `docs/PERF.md`), và xem checklist kiểm thử thủ công tại `docs/MANUAL_TEST.md`.

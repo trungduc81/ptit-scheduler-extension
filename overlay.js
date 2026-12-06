@@ -417,32 +417,51 @@
       }
       .diagnosis-row:first-of-type { border-top: none; }
       .diagnosis-text { flex: 1; min-width: 0; }
-      .cmd-bar {
-        padding: 8px 10px 0;
-        display: flex;
-        flex-direction: column;
-        gap: 5px;
-      }
-      .cmd-row {
-        display: grid;
-        grid-template-columns: 1fr auto;
-        gap: 6px;
-        align-items: center;
-      }
-      .cmd-row input { margin: 0; }
-      .cmd-feedback {
-        font-size: 11.5px;
-        color: #495057;
-      }
-      .cmd-feedback.warn { color: #b91c1c; }
-      .cmd-ambiguous {
+      .active-filters-bar {
+        padding: 6px 10px 0;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
         gap: 5px;
-        font-size: 11.5px;
-        color: #92400e;
       }
+      .active-filters-bar[hidden] { display: none; }
+      #activeFilterTags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        flex: 1;
+        min-width: 0;
+      }
+      .filter-summary-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border-radius: 4px;
+        padding: 2px 7px;
+        font-size: 11.5px;
+        font-weight: 500;
+      }
+      .filter-summary-tag.hard {
+        color: #b91c1c;
+        background: #fff5f5;
+        border: 1px solid #ffc9c9;
+      }
+      .filter-summary-tag.soft {
+        color: #1864ab;
+        background: #e7f5ff;
+        border: 1px solid #a5d8ff;
+      }
+      .filter-summary-tag button {
+        background: transparent;
+        border: none;
+        padding: 0 2px;
+        cursor: pointer;
+        color: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1;
+      }
+      .filter-summary-tag button:hover { opacity: 0.7; }
     </style>
 
     <div id="inlineShell">
@@ -479,7 +498,7 @@
         <div id="tableStatus" class="status-bar" role="status"></div>
 
         <details class="tools-drawer" open>
-          <summary>Bộ lọc</summary>
+          <summary id="filterDrawerSummary">Bộ lọc</summary>
           <div class="subject-tags-bar">
             <div class="subject-tags-wrap">
               <span class="subject-tags-label">Môn đã chọn:</span>
@@ -490,13 +509,9 @@
               <button id="applyFilterBtn" class="primary">Lọc</button>
             </div>
           </div>
-          <div class="cmd-bar">
-            <div class="cmd-row">
-              <input type="text" id="cmdInput" placeholder="Nhập lệnh nhanh: nghỉ thứ 7, tối đa 6 tiết/ngày, ít tiết trống, ưu tiên GV..." aria-label="Ô nhập lệnh tiếng Việt" />
-              <button type="button" id="cmdApplyBtn" class="secondary">Áp dụng lệnh</button>
-            </div>
-            <div id="cmdFeedback" class="cmd-feedback" role="status"></div>
-            <div id="cmdAmbiguous" class="cmd-ambiguous" hidden></div>
+          <div id="activeFiltersBar" class="active-filters-bar" hidden>
+            <span class="subject-tags-label">Đang lọc:</span>
+            <div id="activeFilterTags"></div>
           </div>
           <div class="tools-grid">
             <div class="panel">
@@ -942,6 +957,96 @@
     markFilterDirty();
   }
 
+  function renderActiveFilterSummary() {
+    const bar = $("activeFiltersBar");
+    const container = $("activeFilterTags");
+    const summary = $("filterDrawerSummary");
+    if (!bar || !container) return;
+    container.replaceChildren();
+
+    let hardCount = 0;
+    let softCount = 0;
+
+    function addSummaryTag(kind, text, onRemove) {
+      const tag = document.createElement("span");
+      tag.className = `filter-summary-tag ${kind}`;
+      const span = document.createElement("span");
+      span.textContent = text;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "×";
+      btn.title = "Bỏ điều kiện này";
+      btn.addEventListener("click", onRemove);
+      tag.append(span, btn);
+      container.appendChild(tag);
+    }
+
+    if (constraintsState.hard.onlyAvailable) {
+      hardCount++;
+      addSummaryTag("hard", "Chỉ lớp còn chỗ", () => {
+        saveUndo();
+        constraintsState.hard.onlyAvailable = false;
+        updateDataStatus();
+        syncControls();
+        markFilterDirty();
+      });
+    }
+
+    for (const [key, value] of Object.entries(constraintsState.hard)) {
+      if (key === "mustInclude" || key === "onlyAvailable" || key === "pinnedGroups" || key === "requireLecturers") continue;
+      const entries = Array.isArray(value) ? value : value ? [value] : [];
+      for (const entry of entries) {
+        hardCount++;
+        addSummaryTag("hard", constraintLabel(key, entry), () => {
+          saveUndo();
+          if (Array.isArray(value)) constraintsState.hard[key] = value.filter((v) => JSON.stringify(v) !== JSON.stringify(entry));
+          else delete constraintsState.hard[key];
+          syncControls();
+          markFilterDirty();
+        });
+      }
+    }
+
+    softPriorityOrder.forEach((key, idx) => {
+      softCount++;
+      addSummaryTag("soft", `#${idx + 1} ${weightLabels[key] || key}`, () => {
+        saveUndo();
+        softPriorityOrder = softPriorityOrder.filter((k) => k !== key);
+        if (key === "daysOff") constraintsState.soft.preferDaysOff = [];
+        if (key === "preferredLecturer") constraintsState.soft.preferLecturers = [];
+        syncSoftWeightsFromOrder();
+        syncControls();
+        markFilterDirty();
+      });
+    });
+
+    for (const key of ["preferDaysOff", "preferLecturers"]) {
+      for (const entry of constraintsState.soft[key] || []) {
+        addSummaryTag("soft", constraintLabel(key, entry), () => {
+          saveUndo();
+          constraintsState.soft[key] = constraintsState.soft[key].filter((v) => JSON.stringify(v) !== JSON.stringify(entry));
+          if (key === "preferDaysOff" && !constraintsState.soft.preferDaysOff.length) {
+            softPriorityOrder = softPriorityOrder.filter((k) => k !== "daysOff");
+          }
+          if (key === "preferLecturers" && !constraintsState.soft.preferLecturers.length) {
+            softPriorityOrder = softPriorityOrder.filter((k) => k !== "preferredLecturer");
+          }
+          syncSoftWeightsFromOrder();
+          syncControls();
+          markFilterDirty();
+        });
+      }
+    }
+
+    bar.hidden = container.childElementCount === 0;
+    if (summary) {
+      const parts = [];
+      if (hardCount) parts.push(`${hardCount} lọc cứng`);
+      if (softCount) parts.push(`${softCount} lọc mềm`);
+      summary.textContent = parts.length ? `Bộ lọc (${parts.join(" · ")})` : "Bộ lọc";
+    }
+  }
+
   function renderConstraints() {
     $("hardChips").replaceChildren();
     $("softChips").replaceChildren();
@@ -1032,6 +1137,7 @@
     }
 
     $("undoConstraints").disabled = !undoStates.length;
+    renderActiveFilterSummary();
   }
 
   $("undoConstraints").onclick = () => {
@@ -1043,129 +1149,6 @@
     syncControls();
     markFilterDirty();
   };
-
-  function applyCommandOps(ops) {
-    if (!ops || !ops.length) return false;
-    let mutated = false;
-    for (const item of ops) {
-      if (item.op === "undo") {
-        if (undoStates.length) $("undoConstraints").click();
-        continue;
-      }
-      if (!mutated) { saveUndo(); mutated = true; }
-      if (item.op === "resetFilters") {
-        const fresh = Core.defaultConstraints();
-        constraintsState.hard = {
-          ...fresh.hard,
-          mustInclude: constraintsState.hard.mustInclude,
-          pinnedGroups: constraintsState.hard.pinnedGroups
-        };
-        constraintsState.soft = fresh.soft;
-        softPriorityOrder = [];
-      } else if (item.op === "setHard") {
-        constraintsState.hard[item.key] = item.value;
-      } else if (item.op === "addHard") {
-        const arr = constraintsState.hard[item.key];
-        if (Array.isArray(arr) && !arr.some((v) => JSON.stringify(v) === JSON.stringify(item.value))) {
-          arr.push(item.value);
-        }
-      } else if (item.op === "removeHard") {
-        const arr = constraintsState.hard[item.key];
-        if (Array.isArray(arr)) {
-          constraintsState.hard[item.key] = arr.filter((v) => JSON.stringify(v) !== JSON.stringify(item.value));
-        }
-      } else if (item.op === "enableSoft") {
-        if (!softPriorityOrder.includes(item.key)) softPriorityOrder.push(item.key);
-      } else if (item.op === "removeSoft") {
-        softPriorityOrder = softPriorityOrder.filter((k) => k !== item.key);
-      } else if (item.op === "addSoft") {
-        const arr = constraintsState.soft[item.key];
-        if (Array.isArray(arr) && !arr.includes(item.value)) arr.push(item.value);
-        const orderKey = item.key === "preferDaysOff" ? "daysOff" : item.key === "preferLecturers" ? "preferredLecturer" : null;
-        if (orderKey && !softPriorityOrder.includes(orderKey)) softPriorityOrder.push(orderKey);
-      } else if (item.op === "dropCourse") {
-        selectedSubjectCodes.delete(item.value);
-        pinnedSubjectCodes.delete(item.value);
-        webSelectedGroups = webSelectedGroups.filter((g) => g.ma_mon !== item.value);
-        chrome.storage.local.set({ webSelectedGroups });
-        highlightSelectedRows();
-      }
-    }
-    if (mutated) {
-      syncSoftWeightsFromOrder();
-      syncControls();
-      renderSubjectTags();
-      renderCourseList($("searchInput").value);
-      markFilterDirty();
-    }
-    return mutated;
-  }
-
-  function handleCommandSubmit() {
-    const input = $("cmdInput");
-    const feedback = $("cmdFeedback");
-    const ambBox = $("cmdAmbiguous");
-    const parser = globalThis.PTITCommandParser;
-    if (!input || !parser) return;
-    const text = input.value.trim();
-    if (!text) return;
-
-    const parsed = parser.parseCommand(text, {
-      lecturers: allLecturerNames,
-      campuses: singleCampuses,
-      courses: courseCatalog
-    });
-
-    ambBox.replaceChildren();
-    ambBox.hidden = true;
-    feedback.className = "cmd-feedback";
-
-    const applied = applyCommandOps(parsed.ops);
-    const msgs = [];
-    if (parsed.ops.length) msgs.push(`Đã áp dụng ${parsed.ops.length} lệnh — bấm nút Lọc để chạy`);
-    if (parsed.unknown.length) {
-      feedback.className = "cmd-feedback warn";
-      msgs.push(`Chưa hiểu: ${parsed.unknown.map((u) => `"${u.clause}" (${u.reason})`).join("; ")}`);
-    }
-    feedback.textContent = msgs.join(" · ");
-
-    if (parsed.ambiguous.length) {
-      ambBox.hidden = false;
-      for (const amb of parsed.ambiguous) {
-        const label = document.createElement("span");
-        label.textContent = `Chọn cho "${amb.clause}":`;
-        ambBox.appendChild(label);
-        for (const cand of amb.candidates) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "secondary";
-          btn.textContent = cand.label || cand.value;
-          btn.addEventListener("click", () => {
-            const op = amb.key
-              ? { op: amb.targetOp, key: amb.key, value: cand.value }
-              : { op: amb.targetOp, value: cand.value };
-            applyCommandOps([op]);
-            ambBox.hidden = true;
-            ambBox.replaceChildren();
-            feedback.className = "cmd-feedback";
-            feedback.textContent = `Đã chọn "${cand.label || cand.value}" — bấm nút Lọc để chạy`;
-          });
-          ambBox.appendChild(btn);
-        }
-      }
-    }
-    if (applied && !parsed.ambiguous.length && !parsed.unknown.length) {
-      input.value = "";
-    }
-  }
-
-  $("cmdApplyBtn").addEventListener("click", handleCommandSubmit);
-  $("cmdInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      handleCommandSubmit();
-    }
-  });
 
   function renderDataReportBanner(report) {
     const banner = $("dataReportBanner");
