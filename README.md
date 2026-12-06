@@ -50,16 +50,3 @@ Extension Chrome/Edge (Manifest V3) **100% offline** hỗ trợ sinh viên PTIT 
 * **Bảng phân tích** (góc dưới phải) hiển thị tổng điểm, tổng số tín chỉ và mức trừ điểm chi tiết của từng tiêu chí Lọc mềm trên phương án đang xem.
 * Nếu ràng buộc quá chặt khiến **không có lịch phù hợp**, extension tự động hiển thị tối đa 3 **gợi ý tháo gỡ tối thiểu** (1–2 điều kiện) kèm nút **Áp dụng** và giải thích cặp lớp ghim bị trùng giờ.
 * Nếu có lớp thiếu/lỗi dữ liệu TKB hoặc trang tải thiếu, banner cảnh báo sẽ liệt kê rõ từng lớp bị bỏ qua; dữ liệu cũ hơn 10 phút sẽ hiện nhắc tìm kiếm lại để cập nhật sĩ số.
-
----
-
-## 3. Kiểm thử (dành cho nhà phát triển)
-
-Yêu cầu Node.js ≥ 22 (không cần cài thêm package):
-
-```bash
-npm test
-node bench/solver-bench.js
-```
-
-Tài liệu kỹ thuật chi tiết xem thêm tại `docs/ARCHITECTURE.md`, `docs/PERF.md`, `docs/MANUAL_TEST.md` và `CHANGELOG.md`.
