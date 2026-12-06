@@ -1253,7 +1253,7 @@
     }
 
     const item = validSchedules[index];
-    info.textContent = `Phương án ${index + 1}/${validSchedules.length} · Điểm ${item.localScore}/100`;
+    info.textContent = `Phương án ${index + 1}/${validSchedules.length} · Điểm ${item.localScore.toFixed(1)}/100`;
     renderMatrix(item.plan);
     renderDetailsList(item.plan);
   }

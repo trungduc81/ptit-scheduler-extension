@@ -273,6 +273,18 @@
 
 
   const WEIGHTS = { early: 2, late: 2, weekend: 5, campusSwitch: 8, gaps: 2, daysOnCampus: 2, preferredLecturer: 5, daysOff: 5 };
+  const CRITERION_CAPS = {
+    early: 12,
+    late: 12,
+    weekend: 2,
+    campusSwitch: 6,
+    gaps: 24,
+    daysOnCampus: 7,
+    daysOff: 7,
+    preferredLecturer: 1
+  };
+  const MONOTONIC_KEYS = ["early", "late", "weekend", "campusSwitch", "daysOnCampus", "daysOff"];
+  const SCORE_EPS = 1e-9;
   /** @typedef {{hard:{onlyAvailable:boolean,campuses:string[],forbiddenDays:number[],forbiddenPeriods:{day:number,from:number,to:number}[],excludeLecturers:string[],requireLecturers:Object,mustInclude:string[],excludeGroups:string[],pinnedGroups:string[],maxPeriodsPerDay?:number,maxConsecutivePeriods?:number},soft:{weights:Object,preferLecturers:string[],preferDaysOff:number[]}} Constraints */
   function defaultConstraints() {
     return { hard: { onlyAvailable: true, campuses: [], forbiddenDays: [], forbiddenPeriods: [], excludeLecturers: [], requireLecturers: {}, mustInclude: [], excludeGroups: [], pinnedGroups: [] },
@@ -288,50 +300,94 @@
     return c;
   }
 
-  function calculateScheduleScore(plan, constraints = {}) {
+  function computeScoringWeeks(coursesOrGroups) {
+    const items = coursesOrGroups || [];
+    const groups = items.length && items[0]?.groups ? items.flatMap(c => c.groups || []) : items;
+    const allDates = [];
+    for (const g of groups) {
+      for (const s of g.sessions || g.parsedSessions || []) {
+        const dates = s.dates || exactSession(s, s.termStart || s.startDate).dates;
+        for (const d of dates) allDates.push(d);
+      }
+    }
+    if (!allDates.length) return 1;
+    let minD = allDates[0], maxD = allDates[0];
+    for (let i = 1; i < allDates.length; i++) {
+      if (allDates[i] < minD) minD = allDates[i];
+      if (allDates[i] > maxD) maxD = allDates[i];
+    }
+    return Math.max(1, weekIndex(maxD, startOfWeek(minD)) + 1);
+  }
+
+  function calculateScheduleScore(plan, constraints = {}, options = {}) {
     const c = constraints.soft ? constraints : migratePreferences(constraints);
     const weights = { ...WEIGHTS, ...c.soft.weights };
     const sessions = plan.flatMap(g => (g.sessions || g.parsedSessions || []).map(s => ({ s, g })));
-    const knownDates = sessions.flatMap(({s}) => s.dates || exactSession(s, s.termStart || s.startDate).dates);
     const weeks = new Map();
-    for (const {s,g} of sessions) for (const date of s.dates || exactSession(s,s.termStart || s.startDate).dates) {
-      const week = startOfWeek(date);
-      if (!weeks.has(week)) weeks.set(week,new Map());
-      const days = weeks.get(week);
-      if (!days.has(s.thu)) days.set(s.thu, { periods:new Set(), campuses:new Set() });
-      const day = days.get(s.thu);
-      for (let p=s.startPeriod;p<=s.endPeriod;p++) day.periods.add(p);
-      for (const campus of String(g.campus || g.co_so || "").split(/,\s*/).filter(Boolean)) day.campuses.add(campus);
-    }
-    // Include empty weeks inside the selected plan's date horizon.
-    if (knownDates.length) for (let week=startOfWeek(Math.min(...knownDates));week<=Math.max(...knownDates);week=addDays(week,7)) {
-      if (!weeks.has(week)) weeks.set(week,new Map());
-    }
-    const samples = Object.fromEntries(Object.keys(WEIGHTS).map(k => [k,[]]));
-    const lecturerNames = plan.flatMap(g => Array.isArray(g.lecturers) ? g.lecturers : String(g.lecturers || "").split(", "));
-    for (const days of weeks.values()) {
-      const v = Object.fromEntries(Object.keys(WEIGHTS).map(k => [k,0]));
-      v.daysOnCampus = days.size;
-      v.preferredLecturer = (c.soft.preferLecturers || []).filter(name => !lecturerNames.includes(name)).length;
-      for (const [thu,day] of days) {
-        const ps=[...day.periods].sort((a,b)=>a-b);
-        v.early += ps.filter(p=>p<=2).length;
-        v.late += ps.filter(p=>p>=13).length;
-        v.weekend += thu>=7 ? 1 : 0;
-        v.gaps += ps.length ? ps.at(-1)-ps[0]+1-ps.length : 0;
-        v.campusSwitch += Math.max(0,day.campuses.size-1);
-        v.daysOff += (c.soft.preferDaysOff || []).includes(thu) ? 1 : 0;
+    let minDate = Infinity, maxDate = -Infinity;
+    for (const { s, g } of sessions) {
+      const dates = s.dates || exactSession(s, s.termStart || s.startDate).dates;
+      for (const date of dates) {
+        if (date < minDate) minDate = date;
+        if (date > maxDate) maxDate = date;
+        const week = startOfWeek(date);
+        if (!weeks.has(week)) weeks.set(week, new Map());
+        const days = weeks.get(week);
+        if (!days.has(s.thu)) days.set(s.thu, { periods: new Set(), campuses: new Set() });
+        const day = days.get(s.thu);
+        for (let p = s.startPeriod; p <= s.endPeriod; p++) day.periods.add(p);
+        for (const campus of String(g.campus || g.co_so || "").split(/,\s*/).filter(Boolean)) day.campuses.add(campus);
       }
-      for (const key of Object.keys(samples)) samples[key].push(v[key]);
     }
+
+    const derivedWeeks = minDate <= maxDate ? Math.max(1, weekIndex(maxDate, startOfWeek(minDate)) + 1) : 1;
+    const T = Number.isFinite(options.scoringWeeks) && options.scoringWeeks >= 1
+      ? Math.round(options.scoringWeeks)
+      : derivedWeeks;
+
+    const sums = { early: 0, late: 0, weekend: 0, campusSwitch: 0, gaps: 0, daysOnCampus: 0, daysOff: 0 };
+    const maxs = { early: 0, late: 0, weekend: 0, campusSwitch: 0, gaps: 0, daysOnCampus: 0, daysOff: 0 };
+    const preferDaysOff = c.soft.preferDaysOff || [];
+    for (const days of weeks.values()) {
+      let early = 0, late = 0, weekend = 0, gaps = 0, campusSwitch = 0, daysOff = 0;
+      const daysOnCampus = days.size;
+      for (const [thu, day] of days) {
+        const ps = [...day.periods].sort((a, b) => a - b);
+        for (const p of ps) { if (p <= 2) early++; if (p >= 13) late++; }
+        if (thu >= 7) weekend++;
+        if (ps.length) gaps += ps[ps.length - 1] - ps[0] + 1 - ps.length;
+        if (day.campuses.size > 1) campusSwitch += day.campuses.size - 1;
+        if (preferDaysOff.includes(thu)) daysOff++;
+      }
+      const cur = { early, late, weekend, campusSwitch, gaps, daysOnCampus, daysOff };
+      for (const key of Object.keys(sums)) {
+        sums[key] += cur[key];
+        if (cur[key] > maxs[key]) maxs[key] = cur[key];
+      }
+    }
+
+    const lecturerNames = plan.flatMap(g => Array.isArray(g.lecturers) ? g.lecturers : String(g.lecturers || "").split(", "));
+    const preferLecturers = c.soft.preferLecturers || [];
+    const missingLecturers = preferLecturers.filter(name => !lecturerNames.includes(name)).length;
+
+    let totalWeight = 0;
+    for (const key of Object.keys(WEIGHTS)) totalWeight += Math.max(0, Number(weights[key]) || 0);
+
     const parts = {};
-    for (const [key,values] of Object.entries(samples)) {
-      const mean=values.length ? values.reduce((a,b)=>a+b,0)/values.length : 0;
-      const worst=values.length ? Math.max(...values) : 0;
-      const value=0.75*mean+0.25*worst;
-      parts[key]={ value, penalty:value*Math.max(0,Number(weights[key]) || 0) };
+    let totalPenalty = 0;
+    for (const key of Object.keys(WEIGHTS)) {
+      const value = key === "preferredLecturer"
+        ? missingLecturers
+        : 0.75 * (sums[key] / T) + 0.25 * maxs[key];
+      const cap = key === "preferredLecturer" ? Math.max(1, preferLecturers.length) : CRITERION_CAPS[key];
+      const norm = Math.min(1, Math.max(0, value / cap));
+      const w = Math.max(0, Number(weights[key]) || 0);
+      const penalty = totalWeight > 0 ? 100 * (w / totalWeight) * norm : 0;
+      parts[key] = { value, norm, penalty };
+      totalPenalty += penalty;
     }
-    return { total: Math.max(0,Math.round((100-Object.values(parts).reduce((n,p)=>n+p.penalty,0))*100)/100), parts };
+
+    return { total: 100 - totalPenalty, parts, scoringWeeks: T };
   }
 
   function canAddGroup(plan, candidate) {
@@ -378,8 +434,8 @@
 
   /** @typedef {{status:"ok"|"no_solution"|"timeout",schedules:Object[],stats:{nodes:number,pruned:number,ms:number,exact:boolean,cancelled?:boolean}} SolveResult */
   function planKey(plan) { return plan.map(g => g.id).sort().join("~"); }
-  function scoreTotal(plan, constraints) {
-    const score = calculateScheduleScore(plan, constraints);
+  function scoreTotal(plan, constraints, options) {
+    const score = calculateScheduleScore(plan, constraints, options);
     return typeof score === "number" ? score : score.total;
   }
 
@@ -414,10 +470,12 @@
     return true;
   }
 
-  // A worst-first heap holds only retained diverse plans.
+  // A worst-first heap holds only retained diverse plans (unrounded score comparison).
   function topPlans(k, minDiff) {
     let heap = [];
-    const compare = (a,b) => b.localScore - a.localScore || a.key.localeCompare(b.key);
+    const compare = (a, b) => Math.abs(b.localScore - a.localScore) > SCORE_EPS
+      ? b.localScore - a.localScore
+      : a.key.localeCompare(b.key);
     const different = (a,b) => a.plan.filter(g => !b.plan.some(other => other.id === g.id)).length;
     function rebuild() {
       for (let i = (heap.length >> 1) - 1; i >= 0; i--) {
@@ -438,16 +496,28 @@
         heap.push(item); rebuild();
         if (heap.length > k) { heap[0] = heap.pop(); rebuild(); }
       },
-      bound(upper, key) { return heap.length === k && (upper < heap[0].localScore || (upper === heap[0].localScore && key.localeCompare(heap[0].key) >= 0)); },
+      bound(upper, key) { return heap.length === k && (upper + SCORE_EPS < heap[0].localScore || (Math.abs(upper - heap[0].localScore) <= SCORE_EPS && key.localeCompare(heap[0].key) >= 0)); },
       worstScore() { return heap.length === k ? heap[0].localScore : -Infinity; },
       sorted() { return heap.slice().sort(compare); }
     };
   }
 
-  // Admissible upper bound using strictly non-decreasing per-week penalties.
-  function partialUpperBound(plan, constraints, totalWeeks) {
+  /**
+   * Admissible upper bound for branch-and-bound:
+   * With fixed scoringWeeks T, adding any group can only increase or keep equal
+   * the weekly sum and weekly max of the 6 monotonic criteria (early, late,
+   * weekend, campusSwitch, daysOnCampus, daysOff). Since clamp(v/cap, 0, 1) is
+   * monotonically non-decreasing, their partial penalties are a proven lower
+   * bound on final penalties. `gaps` and `preferredLecturer` are excluded
+   * because adding a group can fill a gap or supply a preferred lecturer.
+   */
+  function partialUpperBound(plan, constraints, scoringWeeks) {
     const c = constraints.soft ? constraints : migratePreferences(constraints);
     const weights = { ...WEIGHTS, ...c.soft.weights };
+    let totalWeight = 0;
+    for (const key of Object.keys(WEIGHTS)) totalWeight += Math.max(0, Number(weights[key]) || 0);
+    if (totalWeight <= 0) return 100;
+
     const weeks = new Map();
     for (const g of plan) {
       for (const s of g.sessions || g.parsedSessions || []) {
@@ -476,18 +546,21 @@
         if (preferDaysOff.includes(thu)) daysOff++;
       }
       const cur = { early, late, weekend, campusSwitch, daysOnCampus, daysOff };
-      for (const key of Object.keys(sums)) {
+      for (const key of MONOTONIC_KEYS) {
         sums[key] += cur[key];
         if (cur[key] > maxs[key]) maxs[key] = cur[key];
       }
     }
-    const denom = Math.max(1, totalWeeks, weeks.size);
+    const T = Math.max(1, scoringWeeks);
     let minPenalty = 0;
-    for (const key of Object.keys(sums)) {
+    for (const key of MONOTONIC_KEYS) {
       const w = Math.max(0, Number(weights[key]) || 0);
-      if (w > 0) minPenalty += (0.75 * (sums[key] / denom) + 0.25 * maxs[key]) * w;
+      if (w <= 0) continue;
+      const value = 0.75 * (sums[key] / T) + 0.25 * maxs[key];
+      const norm = Math.min(1, Math.max(0, value / CRITERION_CAPS[key]));
+      minPenalty += 100 * (w / totalWeight) * norm;
     }
-    return Math.max(0, 100 - minPenalty);
+    return 100 - minPenalty;
   }
 
   function* solveSteps(courses, constraints = {}, options = {}) {
@@ -496,17 +569,17 @@
     const k = Math.max(1, options.k || 10), minDiff = Math.max(0, options.minDiff ?? 2);
     const top = topPlans(k, minDiff);
     const incomplete = courses.some(c => c.groups.some(g => !g.complete));
+    const scoringWeeks = Number.isFinite(options.scoringWeeks) && options.scoringWeeks >= 1
+      ? Math.round(options.scoringWeeks)
+      : computeScoringWeeks(courses);
+    const scoreOpts = { scoringWeeks };
     const filtered = courses.map(c => {
       const scored = c.groups.filter(g => g.complete && hardAllows(g, hard))
-        .map(g => ({ g, s: scoreTotal([g], constraints) }))
-        .sort((a, b) => b.s - a.s || a.g.id.localeCompare(b.g.id))
+        .map(g => ({ g, s: scoreTotal([g], constraints, scoreOpts) }))
+        .sort((a, b) => Math.abs(b.s - a.s) > SCORE_EPS ? b.s - a.s : a.g.id.localeCompare(b.g.id))
         .map(x => x.g);
       return { ...c, groups: scored };
     }).sort((a,b) => a.groups.length - b.groups.length || a.courseId.localeCompare(b.courseId));
-    const allDates = filtered.flatMap(c => c.groups.flatMap(g => g.sessions.flatMap(s => s.dates || [])));
-    const totalWeeks = allDates.length
-      ? Math.max(1, weekIndex(Math.max(...allDates), startOfWeek(Math.min(...allDates))) + 1)
-      : 1;
     const requiredIds = [...(hard.mustInclude || []), ...(hard.pinnedGroups || []).map(id => id.split("|")[0])];
     const mustMissing = requiredIds.some(id => !courses.some(c => c.courseId === id));
     const budget = options.timeBudgetMs ?? 1500;
@@ -519,14 +592,14 @@
       if (stats.nodes % (options.yieldEvery || 5000) === 0) yield;
       if (options.signal?.aborted) { stopped = true; return; }
       if (index === filtered.length) {
-        const localScore = scoreTotal(plan, constraints);
-        top.add({ plan: plan.slice(), localScore, key: planKey(plan), aiScore: null, aiReason: "" });
+        const scored = calculateScheduleScore(plan, constraints, scoreOpts);
+        top.add({ plan: plan.slice(), localScore: scored.total, parts: scored.parts, key: planKey(plan), aiScore: null, aiReason: "" });
         return;
       }
       const worst = top.worstScore();
       if (worst > -Infinity && plan.length > 0) {
-        const upper = partialUpperBound(plan, constraints, totalWeeks);
-        if (upper + 0.02 < worst) { stats.pruned++; return; }
+        const upper = partialUpperBound(plan, constraints, scoringWeeks);
+        if (upper + SCORE_EPS < worst) { stats.pruned++; return; }
       }
       for (const group of filtered[index].groups) {
         if ((mask & group.mask) !== 0n || !dayLimitsAllow([...plan, group], hard)) { stats.pruned++; continue; }
@@ -544,7 +617,7 @@
     stats.cancelled = Boolean(options.signal?.aborted);
     const schedules = top.sorted().map((p,id) => ({ ...p, id }));
     return { status: stats.exact ? (schedules.length ? "ok" : "no_solution") : "timeout", schedules, stats,
-      incompleteData: incomplete };
+      incompleteData: incomplete, scoringWeeks };
   }
 
   function solve(courses, constraints = {}, options = {}) {
@@ -663,6 +736,10 @@
   return {
     DAY_NAMES,
     PERIOD_TIMES,
+    CRITERION_CAPS,
+    MONOTONIC_KEYS,
+    computeScoringWeeks,
+    partialUpperBound,
     parseVnDate,
     formatVnDate,
     parseTkbString,
