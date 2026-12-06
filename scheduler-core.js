@@ -18,7 +18,6 @@
     8: "Chủ nhật"
   };
 
-  // Khung giờ PTIT: Tiết 1 = 7h, ..., Tiết 5 = 11h, Tiết 6 = 12h–13h (nghỉ trưa), Tiết 7 = 13h–14h, ..., Tiết 14 = 20h–21h
   const PERIOD_TIMES = {
     1: { start: [7, 0], end: [7, 50] },
     2: { start: [8, 0], end: [8, 50] },
@@ -71,7 +70,6 @@
     return /(chua xep lich|chua co lich)/.test(norm) && !/\b(thu|tiet)\b/.test(norm);
   }
 
-  /** @typedef {{thu:number,startPeriod:number,endPeriod:number,startDate:number|null,endDate:number|null,weeks:number[],termStart:number|null,dates:number[],known:boolean}} Session */
   function parseTkbString(tkbStr, termStart = null) {
     if (!tkbStr || !String(tkbStr).trim()) {
       return { sessions: [], lecturers: "Chưa rõ", complete: true, unscheduled: true, unparsedLines: [], reason: "" };
@@ -137,7 +135,7 @@
     }
 
     const lecturers = lecturerSet.size ? Array.from(lecturerSet).join(", ") : "Chưa rõ";
-    // Empty/explicitly-unscheduled TKB with zero parsed sessions is a valid unscheduled class (mask = 0n)
+
     if (sessions.length === 0 && unparsedLines.length > 0 && unparsedLines.every(isUnscheduledText)) {
       return { sessions: [], lecturers, complete: true, unscheduled: true, unparsedLines: [], reason: "" };
     }
@@ -182,7 +180,6 @@
     return { known, dates, termStart: origin, weeks: dates.map(d => weekIndex(d, origin)) };
   }
 
-  /** Shared dataset origin is mandatory when OR-ing masks from different groups. */
   function sessionMask(sessions, termStart) {
     let mask = 0n;
     for (const s of sessions) {
@@ -228,8 +225,6 @@
     return Boolean(getSessionConflict(sessionsA, sessionsB));
   }
 
-  /** @typedef {{courseId:string,groupId:string,subGroupId:string,id:string,lecturers:string[],campus:string,seatsLeft:number|null,sessions:Session[],mask:bigint}} Group */
-  /** @typedef {{courseId:string,name:string,groups:Group[]}} Course */
   function normalizeText(value) {
     return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
       .replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
@@ -297,7 +292,7 @@
       const groups = courses.get(courseId).groups;
       const existing = groups.find(g => g.id === group.id);
       if (existing) {
-        // Rows can be repeated across administrative classes. Union rather than drop sessions.
+
         existing.sessions.push(...group.sessions);
         existing.mask |= group.mask;
         existing.complete &&= group.complete;
@@ -333,7 +328,7 @@
         } else choices.push(group);
       }
       for (const choice of choices) {
-        // Administrative class rows and joint choices can repeat the same lecture.
+
         choice.sessions = [...new Map(choice.sessions.map(s => [
           [s.thu,s.startPeriod,s.endPeriod,s.startDate,s.endDate,(s.explicitWeeks||[]).join(",")].join("|"), s
         ])).values()];
@@ -366,7 +361,6 @@
     return list;
   }
 
-
   const WEIGHTS = { avoidPeriods: 2, weekend: 5, gaps: 2, daysOnCampus: 2, preferredLecturer: 5, daysOff: 5 };
   const CRITERION_CAPS = {
     avoidPeriods: 12,
@@ -378,7 +372,7 @@
   };
   const MONOTONIC_KEYS = ["avoidPeriods", "weekend", "daysOnCampus", "daysOff"];
   const SCORE_EPS = 1e-9;
-  /** @typedef {{hard:{onlyAvailable:boolean,campuses:string[],forbiddenDays:number[],forbiddenPeriods:{day:number,from:number,to:number}[],excludeLecturers:string[],requireLecturers:Object,mustInclude:string[],excludeGroups:string[],pinnedGroups:string[],maxPeriodsPerDay?:number,maxConsecutivePeriods?:number,maxDaysPerWeek?:number},soft:{weights:Object,avoidPeriods:number[],preferLecturers:string[],preferDaysOff:number[]}} Constraints */
+
   function defaultConstraints() {
     return { hard: { onlyAvailable: true, campuses: [], forbiddenDays: [], forbiddenPeriods: [], excludeLecturers: [], requireLecturers: {}, mustInclude: [], excludeGroups: [], pinnedGroups: [] },
       soft: { weights: { ...WEIGHTS }, avoidPeriods: [], preferLecturers: [], preferDaysOff: [] } };
@@ -522,9 +516,7 @@
       .map((item, id) => ({
         id,
         plan: item.plan,
-        localScore: item.localScore,
-        aiScore: null,
-        aiReason: ""
+        localScore: item.localScore
       }));
   }
 
@@ -532,7 +524,6 @@
     return `${group.ma_mon || "?"}-N${group.nhom_to || "?"}${group.to ? `-T${group.to}` : ""}`;
   }
 
-  /** @typedef {{status:"ok"|"no_solution"|"timeout",schedules:Object[],stats:{nodes:number,pruned:number,ms:number,exact:boolean,cancelled?:boolean}} SolveResult */
   function planKey(plan) { return plan.map(g => g.id).sort().join("~"); }
   function scoreTotal(plan, constraints, options) {
     const score = calculateScheduleScore(plan, constraints, options);
@@ -585,7 +576,6 @@
     return true;
   }
 
-  // A worst-first heap holds only retained diverse plans (unrounded score comparison).
   function topPlans(k, minDiff) {
     let heap = [];
     const compare = (a, b) => Math.abs(b.localScore - a.localScore) > SCORE_EPS
@@ -617,15 +607,6 @@
     };
   }
 
-  /**
-   * Admissible upper bound for branch-and-bound:
-   * With fixed scoringWeeks T, adding any group can only increase or keep equal
-   * the weekly sum and weekly max of the 4 monotonic criteria (avoidPeriods,
-   * weekend, daysOnCampus, daysOff). Since clamp(v/cap, 0, 1) is
-   * monotonically non-decreasing, their partial penalties are a proven lower
-   * bound on final penalties. `gaps` and `preferredLecturer` are excluded
-   * because adding a group can fill a gap or supply a preferred lecturer.
-   */
   function partialUpperBound(plan, constraints, scoringWeeks) {
     const c = constraints.soft ? constraints : migratePreferences(constraints);
     const weights = { ...WEIGHTS, ...c.soft.weights };
@@ -735,7 +716,6 @@
     const yieldEvery = options.yieldEvery || 5000;
     let stopped = false;
 
-    // Dynamic MRV DFS with pre-filtered domain propagation (BigInt bitmasks)
     function* visit(domains, plan, mask) {
       stats.nodes++;
       if (stats.nodes % 128 === 1) {
@@ -755,7 +735,7 @@
           return;
         }
         const scored = calculateScheduleScore(plan, constraints, scoreOpts);
-        top.add({ plan: plan.slice(), localScore: scored.total, parts: scored.parts, key: planKey(plan), aiScore: null, aiReason: "" });
+        top.add({ plan: plan.slice(), localScore: scored.total, parts: scored.parts, key: planKey(plan) });
         return;
       }
       if (!feasibilityMode) {
@@ -766,7 +746,6 @@
         }
       }
 
-      // Dynamic MRV: pick unassigned course with fewest valid candidates (ties keep static order)
       let pickIdx = 0;
       for (let i = 1; i < domains.length; i++) {
         if (domains[i].length < domains[pickIdx].length) pickIdx = i;
@@ -778,7 +757,6 @@
         const nextPlan = plan.concat(group);
         const nextMask = mask | group.mask;
 
-        // Forward checking + domain propagation to child node (reused directly, not recomputed)
         const nextDomains = [];
         let deadEnd = false;
         for (let i = 0; i < domains.length; i++) {
@@ -838,15 +816,6 @@
       if (step.done) return step.value;
       await yieldFn();
     }
-  }
-  function solveApprox(courses, constraints = {}, options = {}) {
-    const size = courses.reduce((n,c) => n * c.groups.length, 1);
-    if (size <= (options.approxThreshold ?? 1e8)) return solve(courses,constraints,options);
-    const started = performance.now();
-    const groups = courses.map(c => c.groups.filter(g => g.complete && hardAllows(g, constraints.hard)));
-    const schedules = generateRankedCombinations(groups, constraints, { maxResults: options.k || 10 })
-      .filter(p => dayLimitsAllow(p.plan, constraints.hard || {}));
-    return { status: schedules.length ? "ok" : "timeout", schedules, stats: { nodes: 0, pruned: 0, ms: performance.now()-started, exact: false } };
   }
 
   function cloneConstraints(constraints) {
@@ -998,7 +967,6 @@
 
     const remaining = () => budget - (now() - started);
 
-    // 1-unit removals
     for (let i = 0; i < units.length; i++) {
       if (signal?.aborted || remaining() <= 0) { timedOut = true; break; }
       const { courses: nextCourses, constraints: nextConstraints } = applyDiagnosisRemovals(courses, constraints, [units[i]]);
@@ -1010,7 +978,6 @@
       yield;
     }
 
-    // 2-unit removals (skip pairs where either single unit already fixes infeasibility)
     for (let i = 0; i < units.length && !timedOut; i++) {
       if (singleFixes.has(i)) continue;
       for (let j = i + 1; j < units.length; j++) {
@@ -1082,19 +1049,6 @@
     return messages;
   }
 
-  function selectCandidatesForAI(schedules, limit = 80) {
-    if (schedules.length <= limit) return schedules;
-    const topCount = Math.max(1, Math.floor(limit * 0.75));
-    const selected = schedules.slice(0, topCount);
-    const remainder = schedules.slice(topCount);
-    const slots = limit - selected.length;
-    for (let index = 0; index < slots; index++) {
-      const position = Math.floor(index * remainder.length / slots);
-      selected.push(remainder[position]);
-    }
-    return selected;
-  }
-
   function toIcsDate(timestamp) {
     const date = new Date(timestamp);
     return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`;
@@ -1163,7 +1117,6 @@
     resolveLecturer,
     solve,
     solveAsync,
-    solveApprox,
     diagnoseInfeasible,
     diagnoseInfeasibleAsync,
     applyDiagnosisRemovals,
@@ -1174,7 +1127,6 @@
     calculateScheduleScore,
     generateRankedCombinations,
     explainConflicts,
-    selectCandidatesForAI,
     getScheduleWeeks,
     sessionOccursInWeek
   };

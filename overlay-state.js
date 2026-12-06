@@ -31,11 +31,6 @@
     return { undoStates: next, snapshot };
   }
 
-  /**
-   * 2-step subject tag removal state machine:
-   * - Step 1 (pinned -> free): unpin course, keep it selected so solver can explore other groups.
-   * - Step 2 (free -> removed): remove course completely from selected subjects.
-   */
   function removeSubjectTagStep(state, courseId) {
     const selected = new Set(state.selectedSubjectCodes || []);
     const pinned = new Set(state.pinnedSubjectCodes || []);

@@ -46,9 +46,6 @@
   }
   syncSoftWeightsFromOrder();
 
-  // =========================================================
-  // 1. GIAO DIỆN NHÚNG NỐI TIẾP (ĐỒNG NHẤT STYLE MANTINE PTIT)
-  // =========================================================
   const host = document.createElement("section");
   host.id = "ptit-scheduler-host";
   const pageFont = (() => {
@@ -318,42 +315,6 @@
       button.secondary:hover { background: #e9ecef; }
       button.secondary:disabled { color: #adb5bd; cursor: not-allowed; }
 
-      #hardChips, #softChips { display: flex; flex-wrap: wrap; gap: 5px; }
-      #hardChips button {
-        color: #b91c1c;
-        background: #fff5f5;
-        border: 1px solid #ffc9c9;
-        border-radius: 4px;
-        padding: 3px 8px;
-        cursor: pointer;
-        font-size: 12px;
-        font-weight: 500;
-      }
-      .soft-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        color: #1864ab;
-        background: #e7f5ff;
-        border: 1px solid #a5d8ff;
-        border-radius: 4px;
-        padding: 3px 7px;
-        font-size: 12px;
-        font-weight: 500;
-      }
-      .soft-chip button {
-        background: transparent;
-        border: none;
-        padding: 0 2px;
-        cursor: pointer;
-        color: inherit;
-        font-size: 12.5px;
-        font-weight: 700;
-        line-height: 1;
-      }
-      .soft-chip button:disabled { opacity: 0.3; cursor: not-allowed; }
-      .soft-chip button:hover:not(:disabled) { opacity: 0.7; }
-
       .data-report-banner {
         margin-top: 8px;
         border: 1px solid #fcc419;
@@ -604,9 +565,6 @@
 
   const $ = (id) => shadow.getElementById(id);
 
-  // =========================================================
-  // 2. GẮN NỐI TIẾP TRÊN KHỐI ĐIỀU KIỆN LỌC (AN TOÀN VỚI REACT)
-  // =========================================================
   function findCourseTable() {
     const tables = Array.from(document.querySelectorAll("table"));
     for (const table of tables) {
@@ -692,9 +650,6 @@
     $("toggleCollapse").textContent = isCollapsed ? "Mở rộng ▼" : "Thu gọn ▲";
   });
 
-  // =========================================================
-  // 3. QUẢN LÝ LỌC CỨNG & LỌC MỀM CỤC BỘ
-  // =========================================================
   const weightLabels = {
     avoidPeriods: "Tránh tiết", weekend: "Nghỉ cuối tuần",
     gaps: "Ít tiết trống", daysOnCampus: "Học ít ngày", preferredLecturer: "Giảng viên ưu tiên", daysOff: "Ngày muốn nghỉ"
@@ -926,7 +881,7 @@
       removeBtn.addEventListener("click", () => {
         saveUndo();
         if (isPinned) {
-          // Nấc 1: bỏ highlight trên bảng PTIT + bỏ nhóm cố định, giữ lại mã + tên môn (vẫn tick bên trái)
+
           pinnedSubjectCodes.delete(code);
           selectedSubjectCodes.add(code);
           webSelectedGroups = webSelectedGroups.filter((g) => g.ma_mon !== code);
@@ -940,7 +895,7 @@
           renderManualPreview();
           $("filterHint").textContent = "Đã bỏ ghim nhóm — bấm Lọc để máy tự chọn nhóm";
         } else {
-          // Nấc 2: xóa hẳn tag & tự động bỏ dấu tick trong bảng bên trái
+
           selectedSubjectCodes.delete(code);
           pinnedSubjectCodes.delete(code);
           webSelectedGroups = webSelectedGroups.filter((g) => g.ma_mon !== code);
@@ -1057,7 +1012,6 @@
       container.appendChild(tag);
     }
 
-    // 1. Tag Lọc cứng (đỏ)
     if (constraintsState.hard.onlyAvailable) {
       hardCount++;
       addHardTag("Chỉ lớp còn chỗ", () => {
@@ -1084,7 +1038,6 @@
       }
     }
 
-    // 2. Tag Lọc mềm (xanh, gộp giá trị đã chọn vào đúng 1 tag, kèm nút ‹ › đổi thứ tự ưu tiên)
     softPriorityOrder.forEach((key, idx) => {
       if (!container) return;
       softCount++;
@@ -1252,9 +1205,6 @@
   }
   setInterval(updateDataStatus, 30000);
 
-  // =========================================================
-  // 4. RENDER MA TRẬN 10 TUẦN/HÀNG (TIẾT 1–5: 7h–11h, TIẾT 6: 12h nghỉ trưa, TIẾT 7–14: 13h–20h)
-  // =========================================================
   function formatShortDate(timestamp) {
     const date = new Date(timestamp);
     return `${String(date.getDate()).padStart(2, "0")}/${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -1369,7 +1319,6 @@
     container.replaceChildren();
     currentWeeks = getScheduleWeeks(rawNhomTo.length ? rawNhomTo : groups);
 
-    // Cố định đúng 2 hàng (20 tuần: T1..T10 và T11..T20)
     const totalWeeks = WEEKS_PER_BAND * 2;
     let totalConflictCells = 0;
     for (let start = 0; start < totalWeeks; start += WEEKS_PER_BAND) {
@@ -1732,9 +1681,6 @@
     renderAnalysis(item.plan, item);
   }
 
-  // =========================================================
-  // 5. BẮT CLICK TRỰC TIẾP TRÊN BẢNG WEB PTIT & HIGHLIGHT
-  // =========================================================
   const tableColCache = new WeakMap();
 
   function resolveTableColumns(table, silent = false) {
@@ -1836,9 +1782,6 @@
   });
   observer.observe(document.body, { childList: true, subtree: true });
 
-  // =========================================================
-  // 6. LẮNG NGHE DỮ LIỆU & SỰ KIỆN
-  // =========================================================
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== location.origin || event.data?.type !== "PTIT_COURSES_DATA") return;
     if (!Core.validateCoursePayload(event.data.payload)) {

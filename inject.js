@@ -87,7 +87,6 @@
     }},location.origin);
   }
 
-  // 1. Hook XMLHttpRequest (Axios / XHR)
   const origOpen = XMLHttpRequest.prototype.open;
   const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
   const origSend = XMLHttpRequest.prototype.send;
@@ -123,7 +122,6 @@
     return origSend.apply(this, [body]);
   };
 
-  // 2. Hook window.fetch (dự phòng, hỗ trợ cả Request và Headers instance)
   const origFetch = window.fetch;
   window.fetch = async function (...args) {
     const input = args[0];
