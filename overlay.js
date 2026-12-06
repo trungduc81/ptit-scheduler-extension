@@ -513,6 +513,7 @@
                 <div class="builder-row">
                   <select id="hardFilterType" aria-label="Loại lọc cứng">
                     <option value="forbiddenDays">Nghỉ hẳn thứ</option>
+                    <option value="maxDaysPerWeek">Tối đa ngày/tuần</option>
                     <option value="maxPeriodsPerDay">Tối đa tiết/ngày</option>
                     <option value="campuses">Chỉ học cơ sở</option>
                     <option value="excludeLecturers">Loại giảng viên</option>
@@ -682,6 +683,8 @@
     if (type === "forbiddenDays") {
       populateDaySelect(select);
       return;
+    } else if (type === "maxDaysPerWeek") {
+      options = [1, 2, 3, 4, 5, 6].map((n) => [n, `${n} ngày/tuần`]);
     } else if (type === "maxPeriodsPerDay") {
       options = [2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => [n, `${n} tiết/ngày`]);
     } else if (type === "campuses") {
@@ -729,6 +732,11 @@
       if (!Number.isInteger(day) || constraintsState.hard.forbiddenDays.includes(day)) return;
       saveUndo();
       constraintsState.hard.forbiddenDays.push(day);
+    } else if (type === "maxDaysPerWeek") {
+      const n = Number($("hardFilterSelect").value);
+      if (!Number.isInteger(n)) return;
+      saveUndo();
+      constraintsState.hard.maxDaysPerWeek = n;
     } else if (type === "maxPeriodsPerDay") {
       const n = Number($("hardFilterSelect").value);
       if (!Number.isInteger(n)) return;
@@ -785,7 +793,8 @@
 
   const constraintLabels = {
     onlyAvailable: "Chỉ lớp còn chỗ", campuses: "Cơ sở", forbiddenDays: "Nghỉ thứ",
-    excludeLecturers: "Loại GV", maxPeriodsPerDay: "Tối đa tiết/ngày",
+    excludeLecturers: "Loại GV", maxDaysPerWeek: "Tối đa ngày/tuần",
+    maxPeriodsPerDay: "Tối đa tiết/ngày", maxConsecutivePeriods: "Tối đa tiết liên tiếp",
     preferLecturers: "Ưu tiên GV", preferDaysOff: "Ưu tiên nghỉ"
   };
 
@@ -1506,6 +1515,8 @@
         constraintsState.hard.maxPeriodsPerDay = null;
       } else if (u.type === "maxConsecutivePeriods") {
         constraintsState.hard.maxConsecutivePeriods = null;
+      } else if (u.type === "maxDaysPerWeek") {
+        constraintsState.hard.maxDaysPerWeek = null;
       } else if (u.type === "dropCourse") {
         selectedSubjectCodes.delete(u.value);
         pinnedSubjectCodes.delete(u.value);

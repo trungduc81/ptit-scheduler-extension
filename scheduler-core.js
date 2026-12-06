@@ -548,18 +548,33 @@
   }
 
   function dayLimitsAllow(plan, hard) {
-    if (!hard.maxPeriodsPerDay && !hard.maxConsecutivePeriods) return true;
+    if (!hard.maxPeriodsPerDay && !hard.maxConsecutivePeriods && !hard.maxDaysPerWeek) return true;
     const days = new Map();
+    const weeks = hard.maxDaysPerWeek ? new Map() : null;
     for (const g of plan) for (const s of g.sessions) for (const date of s.dates) {
-      if (!days.has(date)) days.set(date, new Set());
-      for (let p = s.startPeriod; p <= s.endPeriod; p++) days.get(date).add(p);
+      if (hard.maxPeriodsPerDay || hard.maxConsecutivePeriods) {
+        if (!days.has(date)) days.set(date, new Set());
+        for (let p = s.startPeriod; p <= s.endPeriod; p++) days.get(date).add(p);
+      }
+      if (weeks) {
+        const wk = startOfWeek(date);
+        if (!weeks.has(wk)) weeks.set(wk, new Set());
+        weeks.get(wk).add(s.thu);
+      }
+    }
+    if (weeks) {
+      for (const weekDays of weeks.values()) {
+        if (weekDays.size > hard.maxDaysPerWeek) return false;
+      }
     }
     for (const periods of days.values()) {
       if (hard.maxPeriodsPerDay && periods.size > hard.maxPeriodsPerDay) return false;
-      let run = 0, previous = -1;
-      for (const p of [...periods].sort((a,b) => a-b)) {
-        run = p === previous + 1 ? run + 1 : 1; previous = p;
-        if (hard.maxConsecutivePeriods && run > hard.maxConsecutivePeriods) return false;
+      if (hard.maxConsecutivePeriods) {
+        let run = 0, previous = -1;
+        for (const p of [...periods].sort((a,b) => a-b)) {
+          run = p === previous + 1 ? run + 1 : 1; previous = p;
+          if (run > hard.maxConsecutivePeriods) return false;
+        }
       }
     }
     return true;
@@ -682,7 +697,7 @@
 
     const stats = { nodes: 0, pruned: 0, ms: 0, exact: true };
     const hard = constraints.hard || {};
-    const hasDayLimits = Boolean(hard.maxPeriodsPerDay || hard.maxConsecutivePeriods);
+    const hasDayLimits = Boolean(hard.maxPeriodsPerDay || hard.maxConsecutivePeriods || hard.maxDaysPerWeek);
     const k = Math.max(1, options.k || 10), minDiff = Math.max(0, options.minDiff ?? 2);
     const countLimit = options.firstOnly ? 1 : (Number.isInteger(options.countCap) && options.countCap > 0 ? options.countCap : 0);
     const feasibilityMode = countLimit > 0;
@@ -700,7 +715,7 @@
       : computeScoringWeeks(courses);
     const scoreOpts = { scoringWeeks };
     const filtered = courses.map(c => {
-      const scored = c.groups.filter(g => g.complete && hardAllows(g, hard))
+      const scored = c.groups.filter(g => g.complete && hardAllows(g, hard) && (!hasDayLimits || dayLimitsAllow([g], hard)))
         .map(g => ({ g, s: scoreTotal([g], constraints, scoreOpts) }))
         .sort((a, b) => Math.abs(b.s - a.s) > SCORE_EPS ? b.s - a.s : a.g.id.localeCompare(b.g.id))
         .map(x => x.g);
@@ -893,6 +908,9 @@
     if (hard.maxConsecutivePeriods) {
       units.push({ type: "maxConsecutivePeriods", value: hard.maxConsecutivePeriods, label: `Bỏ giới hạn ${hard.maxConsecutivePeriods} tiết liên tiếp` });
     }
+    if (hard.maxDaysPerWeek) {
+      units.push({ type: "maxDaysPerWeek", value: hard.maxDaysPerWeek, label: `Bỏ giới hạn tối đa ${hard.maxDaysPerWeek} ngày/tuần` });
+    }
     if (courses.length > 1) {
       for (const c of courses) {
         const namePart = c.name && c.name !== c.courseId ? ` (${c.name})` : "";
@@ -931,6 +949,8 @@
         nextConstraints.hard.maxPeriodsPerDay = null;
       } else if (u.type === "maxConsecutivePeriods") {
         nextConstraints.hard.maxConsecutivePeriods = null;
+      } else if (u.type === "maxDaysPerWeek") {
+        nextConstraints.hard.maxDaysPerWeek = null;
       } else if (u.type === "dropCourse") {
         dropSet.add(u.value);
         nextConstraints.hard.mustInclude = nextConstraints.hard.mustInclude.filter(id => id !== u.value);

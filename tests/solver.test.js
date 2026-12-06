@@ -138,3 +138,22 @@ test("solveAsync timeBudgetMs excludes yield wait time", async () => {
   assert.ok(yieldCount > 0, "Expected at least one yield");
   assert.ok(res.stats.ms < 200, `Compute time should exclude yield waits, got ${res.stats.ms}ms`);
 });
+
+test("hard constraint maxDaysPerWeek enforces maximum distinct study days per week", () => {
+  const courses = C.normalizeCourses([
+    { ma_mon: "M1", nhom_to: "01", sl_cl: 5, tkb: "Thứ 2, tiết 1->2, 11/01/27 đến 25/01/27" },
+    { ma_mon: "M2", nhom_to: "01", sl_cl: 5, tkb: "Thứ 2, tiết 3->4, 11/01/27 đến 25/01/27" },
+    { ma_mon: "M2", nhom_to: "02", sl_cl: 5, tkb: "Thứ 3, tiết 1->2, 12/01/27 đến 26/01/27" },
+    { ma_mon: "M3", nhom_to: "01", sl_cl: 5, tkb: "Thứ 4, tiết 1->2, 13/01/27 đến 27/01/27" }
+  ]);
+  const c = C.defaultConstraints();
+  c.hard.maxDaysPerWeek = 2;
+  const res = C.solve(courses, c);
+  assert.equal(res.status, "ok");
+  assert.equal(res.schedules.length, 1);
+  // Must pick M2|01 (Thứ 2) so total days/week = {Thứ 2, Thứ 4} = 2, rejecting M2|02 (Thứ 3 -> 3 days/week)
+  assert.equal(res.schedules[0].plan.find(g => g.courseId === "M2").groupId, "01");
+
+  c.hard.maxDaysPerWeek = 1;
+  assert.equal(C.solve(courses, c).status, "no_solution");
+});

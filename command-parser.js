@@ -155,6 +155,10 @@
         ops.push({ op: "setHard", key: "maxPeriodsPerDay", value: null });
         return;
       }
+      if (/(toi da|gioi han).*ngay/.test(rest)) {
+        ops.push({ op: "setHard", key: "maxDaysPerWeek", value: null });
+        return;
+      }
       if (/co so/.test(rest)) {
         ops.push({ op: "setHard", key: "campuses", value: [] });
         return;
@@ -207,6 +211,13 @@
       const n = Number(perDayMatch[1]);
       if (n >= 1 && n <= 14) { ops.push({ op: "setHard", key: "maxPeriodsPerDay", value: n }); return; }
       unknown.push({ clause, reason: "Số tiết tối đa/ngày phải từ 1 đến 14." });
+      return;
+    }
+    const daysPerWeekMatch = norm.match(/(?:toi da|khong qua|ko qua|max)\s*(\d+)\s*ngay(?:\s*(?:moi|1|mot|trong|\/)?\s*tuan)?/);
+    if (daysPerWeekMatch) {
+      const n = Number(daysPerWeekMatch[1]);
+      if (n >= 1 && n <= 7) { ops.push({ op: "setHard", key: "maxDaysPerWeek", value: n }); return; }
+      unknown.push({ clause, reason: "Số ngày tối đa/tuần phải từ 1 đến 7." });
       return;
     }
 

@@ -89,3 +89,16 @@ test("diagnoseInfeasibleAsync respects AbortSignal", async () => {
   const diag = await C.diagnoseInfeasibleAsync(courses, c, { signal: controller.signal });
   assert.equal(diag.timedOut, true);
 });
+
+test("diagnoseInfeasible suggests removing maxDaysPerWeek when it causes infeasibility", () => {
+  const courses = C.normalizeCourses([
+    { ma_mon: "M1", nhom_to: "01", sl_cl: 5, tkb: "Thứ 2, tiết 1->2, 11/01/27" },
+    { ma_mon: "M2", nhom_to: "01", sl_cl: 5, tkb: "Thứ 3, tiết 1->2, 12/01/27" },
+    { ma_mon: "M3", nhom_to: "01", sl_cl: 5, tkb: "Thứ 4, tiết 1->2, 13/01/27" }
+  ]);
+  const c = C.defaultConstraints();
+  c.hard.maxDaysPerWeek = 2;
+  assert.equal(C.solve(courses, c).status, "no_solution");
+  const diag = C.diagnoseInfeasible(courses, c);
+  assert.ok(diag.suggestions.some(s => s.remove.length === 1 && s.remove[0].type === "maxDaysPerWeek"));
+});

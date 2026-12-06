@@ -61,6 +61,10 @@ const CASES = [
   ["khong qua 4 tiet moi ngay", [{ op: "setHard", key: "maxPeriodsPerDay", value: 4 }]],
   ["tối đa 4 tiết liên tiếp", [{ op: "setHard", key: "maxConsecutivePeriods", value: 4 }]],
   ["khong qua 3 tiet lien tuc", [{ op: "setHard", key: "maxConsecutivePeriods", value: 3 }]],
+  ["tối đa 3 ngày/tuần", [{ op: "setHard", key: "maxDaysPerWeek", value: 3 }]],
+  ["khong qua 4 ngay moi tuan", [{ op: "setHard", key: "maxDaysPerWeek", value: 4 }]],
+  ["tôi muốn học tối đa 3 ngày trong tuần", [{ op: "setHard", key: "maxDaysPerWeek", value: 3 }]],
+  ["bỏ tối đa ngày/tuần", [{ op: "setHard", key: "maxDaysPerWeek", value: null }]],
 
   // Soft structural preferences
   ["ít tiết trống", [{ op: "enableSoft", key: "gaps" }]],
