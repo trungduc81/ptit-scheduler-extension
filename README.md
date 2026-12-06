@@ -8,19 +8,30 @@ Extension Chrome/Edge (Manifest V3) **100% offline** hỗ trợ sinh viên PTIT 
 
 ## 1. Cách cài đặt
 
-1. Tải mã nguồn về máy:
-   ```bash
-   git clone https://github.com/trungduc81/ptit-scheduler-extension.git
-   ```
-   *(Hoặc tải file ZIP từ GitHub rồi giải nén.)*
-2. Mở trình duyệt Chrome hoặc Edge, truy cập:
-   * Chrome: `chrome://extensions`
-   * Edge: `edge://extensions`
-3. Bật **Developer mode** (Chế độ nhà phát triển) ở góc trên bên phải.
-4. Bấm **Load unpacked** (Tải tiện ích đã giải nén) và chọn thư mục `ptit-scheduler-extension`.
-5. Truy cập `https://dkmh.ptit.edu.vn/course-registration/` và đăng nhập như bình thường. Thanh **PTIT Scheduler** sẽ tự động nhúng phía trên phần **ĐIỀU KIỆN LỌC**.
+### Bước 1: Tải về và giải nén
+1. Ở trang GitHub này, bấm nút màu xanh **`<> Code`** (góc trên bên phải danh sách file) → chọn **Download ZIP**.
+2. Mở thư mục `Downloads`, chuột phải vào file `ptit-scheduler-extension-main.zip` → chọn **Extract All...** (*Giải nén*).
+3. Nên chuyển thư mục vừa giải nén sang một chỗ cố định (ví dụ `Documents` hoặc ổ `D:\`) và **không xóa thư mục này** sau khi cài, vì trình duyệt đọc trực tiếp từ đó.
 
-*(Sau mỗi lần cập nhật code, bấm **Reload** ở trang tiện ích rồi tải lại tab ĐKMH.)*
+*(Nếu bạn biết dùng Git, có thể thay Bước 1 bằng lệnh: `git clone https://github.com/trungduc81/ptit-scheduler-extension.git`.)*
+
+### Bước 2: Mở trang Tiện ích của trình duyệt
+Mở trình duyệt bạn dùng để đăng ký môn học, gõ địa chỉ tương ứng vào thanh URL rồi nhấn **Enter**:
+* **Google Chrome:** `chrome://extensions`
+* **Cốc Cốc:** `coccoc://extensions`
+* **Microsoft Edge:** `edge://extensions`
+
+### Bước 3: Tải tiện ích vào trình duyệt
+1. Bật công tắc **Developer mode** (*Chế độ dành cho nhà phát triển*) ở góc trên bên phải.
+2. Bấm nút **Load unpacked** (*Tải tiện ích đã giải nén*).
+3. Chọn **đúng thư mục có chứa trực tiếp file `manifest.json`** bên trong rồi bấm **Select Folder**.
+
+> **Lỗi hay gặp:** Khi giải nén file ZIP, Windows/WinRAR thường tạo 2 lớp thư mục lồng nhau (`ptit-scheduler-extension-main\ptit-scheduler-extension-main\`). Nếu bạn chọn nhầm thư mục bọc bên ngoài, trình duyệt sẽ báo *"Tệp kê khai bị thiếu hoặc không thể đọc được"* — chỉ cần mở vào **thư mục con bên trong** (nơi thấy file `manifest.json`) rồi chọn lại là được.
+
+### Bước 4: Mở trang ĐKMH PTIT
+Truy cập `https://dkmh.ptit.edu.vn/course-registration/` và đăng nhập như bình thường. Thanh **PTIT Scheduler** sẽ tự động hiển thị phía trên mục **ĐIỀU KIỆN LỌC**.
+
+*(Khi có bản cập nhật mới: tải lại file ZIP, ghi đè vào thư mục cũ, bấm nút **Reload / Tải lại** trên thẻ tiện ích ở Bước 2 rồi tải lại trang ĐKMH.)*
 
 ---
 
