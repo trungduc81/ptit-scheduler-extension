@@ -563,9 +563,27 @@
     return 100 - minPenalty;
   }
 
+  function defaultYieldToUI() {
+    if (typeof globalThis.scheduler?.yield === "function") return globalThis.scheduler.yield();
+    if (typeof MessageChannel !== "undefined") {
+      return new Promise((resolve) => {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = () => resolve();
+        ch.port2.postMessage(null);
+      });
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
   function* solveSteps(courses, constraints = {}, options = {}) {
-    const started = performance.now(), stats = { nodes: 0, pruned: 0, ms: 0, exact: true };
+    const now = typeof options.now === "function" ? options.now : () => performance.now();
+    let computeMs = 0;
+    let sliceStart = now();
+    const elapsedCompute = () => computeMs + (now() - sliceStart);
+
+    const stats = { nodes: 0, pruned: 0, ms: 0, exact: true };
     const hard = constraints.hard || {};
+    const hasDayLimits = Boolean(hard.maxPeriodsPerDay || hard.maxConsecutivePeriods);
     const k = Math.max(1, options.k || 10), minDiff = Math.max(0, options.minDiff ?? 2);
     const top = topPlans(k, minDiff);
     const incomplete = courses.some(c => c.groups.some(g => !g.complete));
@@ -579,19 +597,27 @@
         .sort((a, b) => Math.abs(b.s - a.s) > SCORE_EPS ? b.s - a.s : a.g.id.localeCompare(b.g.id))
         .map(x => x.g);
       return { ...c, groups: scored };
-    }).sort((a,b) => a.groups.length - b.groups.length || a.courseId.localeCompare(b.courseId));
+    }).sort((a, b) => a.groups.length - b.groups.length || a.courseId.localeCompare(b.courseId));
+
     const requiredIds = [...(hard.mustInclude || []), ...(hard.pinnedGroups || []).map(id => id.split("|")[0])];
     const mustMissing = requiredIds.some(id => !courses.some(c => c.courseId === id));
     const budget = options.timeBudgetMs ?? 1500;
+    const yieldEvery = options.yieldEvery || 5000;
     let stopped = false;
-    function* visit(index, plan, mask) {
+
+    // Dynamic MRV DFS with pre-filtered domain propagation (BigInt bitmasks)
+    function* visit(domains, plan, mask) {
       stats.nodes++;
       if (stats.nodes % 128 === 1) {
-        if (options.signal?.aborted || performance.now() - started >= budget) { stopped = true; return; }
+        if (options.signal?.aborted || elapsedCompute() >= budget) { stopped = true; return; }
       }
-      if (stats.nodes % (options.yieldEvery || 5000) === 0) yield;
+      if (stats.nodes % yieldEvery === 0) {
+        computeMs += now() - sliceStart;
+        yield;
+        sliceStart = now();
+      }
       if (options.signal?.aborted) { stopped = true; return; }
-      if (index === filtered.length) {
+      if (domains.length === 0) {
         const scored = calculateScheduleScore(plan, constraints, scoreOpts);
         top.add({ plan: plan.slice(), localScore: scored.total, parts: scored.parts, key: planKey(plan), aiScore: null, aiReason: "" });
         return;
@@ -601,21 +627,48 @@
         const upper = partialUpperBound(plan, constraints, scoringWeeks);
         if (upper + SCORE_EPS < worst) { stats.pruned++; return; }
       }
-      for (const group of filtered[index].groups) {
-        if ((mask & group.mask) !== 0n || !dayLimitsAllow([...plan, group], hard)) { stats.pruned++; continue; }
+
+      // Dynamic MRV: pick unassigned course with fewest valid candidates (ties keep static order)
+      let pickIdx = 0;
+      for (let i = 1; i < domains.length; i++) {
+        if (domains[i].length < domains[pickIdx].length) pickIdx = i;
+      }
+      const chosenDomain = domains[pickIdx];
+      if (!chosenDomain.length) { stats.pruned++; return; }
+
+      for (const group of chosenDomain) {
+        const nextPlan = plan.concat(group);
         const nextMask = mask | group.mask;
-        if (filtered.slice(index + 1).some(c => !c.groups.some(g => (nextMask & g.mask) === 0n && dayLimitsAllow([...plan,group,g],hard)))) {
-          stats.pruned++; continue;
+
+        // Forward checking + domain propagation to child node (reused directly, not recomputed)
+        const nextDomains = [];
+        let deadEnd = false;
+        for (let i = 0; i < domains.length; i++) {
+          if (i === pickIdx) continue;
+          const kept = [];
+          for (const cand of domains[i]) {
+            if ((nextMask & cand.mask) !== 0n) continue;
+            if (hasDayLimits && !dayLimitsAllow(nextPlan.concat(cand), hard)) continue;
+            kept.push(cand);
+          }
+          if (!kept.length) { deadEnd = true; break; }
+          nextDomains.push(kept);
         }
-        yield* visit(index + 1, [...plan, group], nextMask);
+        if (deadEnd) { stats.pruned++; continue; }
+
+        yield* visit(nextDomains, nextPlan, nextMask);
         if (stopped) return;
       }
     }
-    if (!mustMissing && filtered.every(c => c.groups.length)) yield* visit(0, [], 0n);
-    stats.ms = performance.now() - started;
+
+    if (!mustMissing && filtered.every(c => c.groups.length)) {
+      const initialDomains = filtered.map(c => c.groups);
+      yield* visit(initialDomains, [], 0n);
+    }
+    stats.ms = elapsedCompute();
     stats.exact = !stopped && !incomplete;
     stats.cancelled = Boolean(options.signal?.aborted);
-    const schedules = top.sorted().map((p,id) => ({ ...p, id }));
+    const schedules = top.sorted().map((p, id) => ({ ...p, id }));
     return { status: stats.exact ? (schedules.length ? "ok" : "no_solution") : "timeout", schedules, stats,
       incompleteData: incomplete, scoringWeeks };
   }
@@ -626,11 +679,12 @@
     return step.value;
   }
   async function solveAsync(courses, constraints = {}, options = {}) {
+    const yieldFn = typeof options.yieldFn === "function" ? options.yieldFn : defaultYieldToUI;
     const steps = solveSteps(courses, constraints, options);
     while (true) {
       const step = steps.next();
       if (step.done) return step.value;
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await yieldFn();
     }
   }
   function solveApprox(courses, constraints = {}, options = {}) {

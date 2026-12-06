@@ -90,3 +90,51 @@ test("retained plans differ pairwise by at least two group choices", () => {
     }
   }
 });
+
+test("dynamic MRV prunes tight conflicting courses in far fewer nodes than static order", () => {
+  const rows = [];
+  // Course A (3 groups): all occupy Thứ 2 tiết 1->2
+  for (let j = 0; j < 3; j++) {
+    rows.push({ ma_mon: "A", nhom_to: `0${j}`, sl_cl: 5, tkb: `Thứ 2, tiết 1->${2 + j}, 11/01/27 đến 17/01/27` });
+  }
+  // Courses B & C (6 disjoint groups each on Thứ 3 and Thứ 4) -> 3*6*6 = 108 combinations under static order
+  for (let j = 0; j < 6; j++) {
+    rows.push({ ma_mon: "B", nhom_to: `0${j}`, sl_cl: 5, tkb: `Thứ 3, tiết ${1 + j * 2}->${2 + j * 2}, 11/01/27 đến 17/01/27` });
+    rows.push({ ma_mon: "C", nhom_to: `0${j}`, sl_cl: 5, tkb: `Thứ 4, tiết ${1 + j * 2}->${2 + j * 2}, 11/01/27 đến 17/01/27` });
+  }
+  // Course D (7 groups): 6 collide with A on Thứ 2 tiết 1->2, only 1 is on Thứ 5 tiết 1->2
+  for (let j = 0; j < 6; j++) {
+    rows.push({ ma_mon: "D", nhom_to: `0${j}`, sl_cl: 5, tkb: `Thứ 2, tiết 1->2, 11/01/27 đến 17/01/27` });
+  }
+  rows.push({ ma_mon: "D", nhom_to: "06", sl_cl: 5, tkb: "Thứ 5, tiết 1->2, 11/01/27 đến 17/01/27" });
+  // Course E (8 groups): 7 collide with A on Thứ 2 tiết 1->2, only 1 is on Thứ 5 tiết 1->2 (collides with D's only free slot)
+  for (let j = 0; j < 7; j++) {
+    rows.push({ ma_mon: "E", nhom_to: `0${j}`, sl_cl: 5, tkb: `Thứ 2, tiết 1->2, 11/01/27 đến 17/01/27` });
+  }
+  rows.push({ ma_mon: "E", nhom_to: "07", sl_cl: 5, tkb: "Thứ 5, tiết 1->2, 11/01/27 đến 17/01/27" });
+
+  const courses = C.normalizeCourses(rows);
+  const res = C.solve(courses, {}, { k: 5, timeBudgetMs: 5000 });
+  assert.equal(res.status, "no_solution");
+  assert.equal(res.stats.exact, true);
+  // Static ordering (A -> B -> C -> D -> E) would explore > 100 nodes; dynamic MRV picks D (size 1) right after A
+  assert.ok(res.stats.nodes <= 10, `Expected dynamic MRV to visit <= 10 nodes, got ${res.stats.nodes}`);
+});
+
+test("solveAsync timeBudgetMs excludes yield wait time", async () => {
+  const records = Array.from({ length: 3 }, (_, i) => Array.from({ length: 3 }, (_, j) => ({
+    ma_mon: "M" + i, nhom_to: String(j), sl_cl: 5,
+    tkb: `Thứ ${i + 2}, tiết ${1 + j * 2}->${2 + j * 2}, 11/01/27 đến 17/01/27`
+  }))).flat();
+  const courses = C.normalizeCourses(records);
+  let fakeNow = 0;
+  let yieldCount = 0;
+  const now = () => { fakeNow += 0.5; return fakeNow; };
+  const yieldFn = async () => { yieldCount++; fakeNow += 5000; };
+
+  const res = await C.solveAsync(courses, {}, { k: 3, timeBudgetMs: 200, yieldEvery: 5, now, yieldFn });
+  assert.equal(res.status, "ok");
+  assert.equal(res.stats.exact, true);
+  assert.ok(yieldCount > 0, "Expected at least one yield");
+  assert.ok(res.stats.ms < 200, `Compute time should exclude yield waits, got ${res.stats.ms}ms`);
+});

@@ -66,7 +66,7 @@ Mỗi tuần học có `7 ngày × 14 tiết = 98 bit`. Với mỗi ngày học 
 bitIndex = weekIndex(date, termStart) * 98 + (thu - 2) * 14 + (p - 1);
 mask |= 1n << BigInt(bitIndex);
 ```
-* **Ưu điểm:** Kiểm tra trùng lịch giữa toàn bộ lịch đang xây (`mask`) và một nhóm mới (`group.mask`) chỉ tốn đúng **1 phép toán bitwise $O(1)$**: `(mask & group.mask) !== 0n`.
+* **Ưu điểm:** Kiểm tra trùng lịch giữa toàn bộ lịch đang xây (`mask`) và một nhóm mới (`group.mask`) chỉ cần 1 biểu thức bitwise `(mask & group.mask) !== 0n`, với độ phức tạp $O(W)$ theo số từ 64-bit của học kỳ ($W \approx \lceil \text{số tuần} \times 98 / 64 \rceil$, khoảng 25–32 từ cho 15–20 tuần — rất nhanh ở cấp native V8, xem `docs/PERF.md`).
 * **Chính xác tuyệt đối theo ngày/tuần:** Hai môn cùng Thứ, cùng Tiết nhưng học ở hai giai đoạn tháng/tuần khác nhau sẽ bật bit ở các `weekIndex` khác nhau → phép `&` bằng `0n` → không bị tính nhầm là trùng.
 
 ### 3.2. Kiến trúc 5 giai đoạn của bộ giải (`solveSteps` / `solveAsync`)
