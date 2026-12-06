@@ -671,6 +671,10 @@
     const hard = constraints.hard || {};
     const hasDayLimits = Boolean(hard.maxPeriodsPerDay || hard.maxConsecutivePeriods);
     const k = Math.max(1, options.k || 10), minDiff = Math.max(0, options.minDiff ?? 2);
+    const countLimit = options.firstOnly ? 1 : (Number.isInteger(options.countCap) && options.countCap > 0 ? options.countCap : 0);
+    const feasibilityMode = countLimit > 0;
+    let feasibleCount = 0;
+    let firstExample = null;
     const top = topPlans(k, minDiff);
     const excludedGroups = courses.reduce((sum, c) => sum + c.groups.filter(g => !g.complete).length, 0);
     const metaPartial = Boolean(options.partial || courses.report?.partial || (courses.report?.failedPages?.length > 0));
@@ -709,14 +713,22 @@
       }
       if (options.signal?.aborted) { stopped = true; return; }
       if (domains.length === 0) {
+        if (feasibilityMode) {
+          feasibleCount++;
+          if (!firstExample) firstExample = plan.slice();
+          if (feasibleCount >= countLimit) stopped = true;
+          return;
+        }
         const scored = calculateScheduleScore(plan, constraints, scoreOpts);
         top.add({ plan: plan.slice(), localScore: scored.total, parts: scored.parts, key: planKey(plan), aiScore: null, aiReason: "" });
         return;
       }
-      const worst = top.worstScore();
-      if (worst > -Infinity && plan.length > 0) {
-        const upper = partialUpperBound(plan, constraints, scoringWeeks);
-        if (upper + SCORE_EPS < worst) { stats.pruned++; return; }
+      if (!feasibilityMode) {
+        const worst = top.worstScore();
+        if (worst > -Infinity && plan.length > 0) {
+          const upper = partialUpperBound(plan, constraints, scoringWeeks);
+          if (upper + SCORE_EPS < worst) { stats.pruned++; return; }
+        }
       }
 
       // Dynamic MRV: pick unassigned course with fewest valid candidates (ties keep static order)
@@ -757,9 +769,12 @@
       yield* visit(initialDomains, [], 0n);
     }
     stats.ms = elapsedCompute();
-    stats.exact = !stopped && dataComplete;
+    const hitCap = feasibilityMode && feasibleCount >= countLimit;
+    stats.exact = (!stopped || hitCap) && dataComplete;
     stats.cancelled = Boolean(options.signal?.aborted);
-    const schedules = top.sorted().map((p, id) => ({ ...p, id }));
+    const schedules = feasibilityMode
+      ? (firstExample ? [{ id: 0, plan: firstExample, localScore: 0, key: planKey(firstExample) }] : [])
+      : top.sorted().map((p, id) => ({ ...p, id }));
     const provenOverIncompleteData = !stopped && schedules.length === 0 && !dataComplete;
     return {
       status: stats.exact ? (schedules.length ? "ok" : "no_solution") : "timeout",
@@ -769,7 +784,9 @@
       dataComplete,
       excludedGroups,
       provenOverIncompleteData,
-      scoringWeeks
+      scoringWeeks,
+      feasibleCount: feasibilityMode ? feasibleCount : schedules.length,
+      example: firstExample || schedules[0]?.plan || null
     };
   }
 
@@ -795,6 +812,194 @@
     const schedules = generateRankedCombinations(groups, constraints, { maxResults: options.k || 10 })
       .filter(p => dayLimitsAllow(p.plan, constraints.hard || {}));
     return { status: schedules.length ? "ok" : "timeout", schedules, stats: { nodes: 0, pruned: 0, ms: performance.now()-started, exact: false } };
+  }
+
+  function cloneConstraints(constraints) {
+    const base = defaultConstraints();
+    const h = constraints?.hard || {};
+    const s = constraints?.soft || {};
+    return {
+      hard: {
+        ...base.hard,
+        ...h,
+        mustInclude: [...(h.mustInclude || [])],
+        pinnedGroups: [...(h.pinnedGroups || [])],
+        excludeGroups: [...(h.excludeGroups || [])],
+        forbiddenDays: [...(h.forbiddenDays || [])],
+        forbiddenPeriods: (h.forbiddenPeriods || []).map(fp => ({ ...fp })),
+        campuses: [...(h.campuses || [])],
+        excludeLecturers: [...(h.excludeLecturers || [])],
+        requireLecturers: [...(h.requireLecturers || [])]
+      },
+      soft: {
+        ...base.soft,
+        ...s,
+        weights: { ...base.soft.weights, ...(s.weights || {}) },
+        preferDaysOff: [...(s.preferDaysOff || [])],
+        preferLecturers: [...(s.preferLecturers || [])]
+      }
+    };
+  }
+
+  function buildRemovableUnits(courses, constraints) {
+    const hard = constraints?.hard || {};
+    const units = [];
+    for (const gid of (hard.pinnedGroups || [])) {
+      const [cid, nhom, to] = String(gid).split("|");
+      const label = `Bỏ ghim ${cid} (Nhóm ${nhom || "?"}${to ? ` - Tổ ${to}` : ""})`;
+      units.push({ type: "unpinGroup", value: gid, label });
+    }
+    if (hard.onlyAvailable) {
+      units.push({ type: "onlyAvailable", value: false, label: "Bỏ lọc \"Chỉ lớp còn chỗ\"" });
+    }
+    if (Array.isArray(hard.campuses) && hard.campuses.length) {
+      units.push({ type: "clearCampuses", value: hard.campuses.slice(), label: `Bỏ giới hạn cơ sở (${hard.campuses.join(", ")})` });
+    }
+    for (const day of (hard.forbiddenDays || [])) {
+      units.push({ type: "forbiddenDay", value: day, label: `Bỏ cấm ${DAY_NAMES[day] || "Thứ " + day}` });
+    }
+    for (const fp of (hard.forbiddenPeriods || [])) {
+      const dayText = fp.day ? (DAY_NAMES[fp.day] || `Thứ ${fp.day}`) : "mọi ngày";
+      units.push({ type: "forbiddenPeriod", value: { ...fp }, label: `Bỏ cấm tiết ${fp.from}–${fp.to} (${dayText})` });
+    }
+    for (const lec of (hard.excludeLecturers || [])) {
+      units.push({ type: "excludeLecturer", value: lec, label: `Bỏ loại GV ${lec}` });
+    }
+    for (const lec of (hard.requireLecturers || [])) {
+      units.push({ type: "requireLecturer", value: lec, label: `Bỏ bắt buộc GV ${lec}` });
+    }
+    if (hard.maxPeriodsPerDay) {
+      units.push({ type: "maxPeriodsPerDay", value: hard.maxPeriodsPerDay, label: `Bỏ giới hạn tối đa ${hard.maxPeriodsPerDay} tiết/ngày` });
+    }
+    if (hard.maxConsecutivePeriods) {
+      units.push({ type: "maxConsecutivePeriods", value: hard.maxConsecutivePeriods, label: `Bỏ giới hạn ${hard.maxConsecutivePeriods} tiết liên tiếp` });
+    }
+    if (courses.length > 1) {
+      for (const c of courses) {
+        const namePart = c.name && c.name !== c.courseId ? ` (${c.name})` : "";
+        units.push({ type: "dropCourse", value: c.courseId, label: `Bỏ môn ${c.courseId}${namePart}` });
+      }
+    }
+    return units;
+  }
+
+  function applyDiagnosisRemovals(courses, constraints, units) {
+    const nextConstraints = cloneConstraints(constraints);
+    const dropSet = new Set();
+    for (const u of units || []) {
+      if (u.type === "unpinGroup") {
+        nextConstraints.hard.pinnedGroups = nextConstraints.hard.pinnedGroups.filter(id => id !== u.value);
+      } else if (u.type === "onlyAvailable") {
+        nextConstraints.hard.onlyAvailable = false;
+      } else if (u.type === "clearCampuses") {
+        nextConstraints.hard.campuses = [];
+      } else if (u.type === "forbiddenDay") {
+        nextConstraints.hard.forbiddenDays = nextConstraints.hard.forbiddenDays.filter(d => d !== u.value);
+      } else if (u.type === "forbiddenPeriod") {
+        const key = JSON.stringify(u.value);
+        nextConstraints.hard.forbiddenPeriods = nextConstraints.hard.forbiddenPeriods.filter(fp => JSON.stringify(fp) !== key);
+      } else if (u.type === "excludeLecturer") {
+        nextConstraints.hard.excludeLecturers = nextConstraints.hard.excludeLecturers.filter(l => l !== u.value);
+      } else if (u.type === "requireLecturer") {
+        nextConstraints.hard.requireLecturers = nextConstraints.hard.requireLecturers.filter(l => l !== u.value);
+      } else if (u.type === "maxPeriodsPerDay") {
+        nextConstraints.hard.maxPeriodsPerDay = null;
+      } else if (u.type === "maxConsecutivePeriods") {
+        nextConstraints.hard.maxConsecutivePeriods = null;
+      } else if (u.type === "dropCourse") {
+        dropSet.add(u.value);
+        nextConstraints.hard.mustInclude = nextConstraints.hard.mustInclude.filter(id => id !== u.value);
+        nextConstraints.hard.pinnedGroups = nextConstraints.hard.pinnedGroups.filter(id => id.split("|")[0] !== u.value);
+      }
+    }
+    const nextCourses = dropSet.size ? courses.filter(c => !dropSet.has(c.courseId)) : courses;
+    return { courses: nextCourses, constraints: nextConstraints };
+  }
+
+  function collectPinnedConflicts(courses, constraints) {
+    const pinnedIds = constraints?.hard?.pinnedGroups || [];
+    if (pinnedIds.length < 2) return [];
+    const lists = [];
+    for (const gid of pinnedIds) {
+      const cid = String(gid).split("|")[0];
+      const course = courses.find(c => c.courseId === cid);
+      const grp = course?.groups.find(g => g.id === gid || g.sourceIds?.includes(gid));
+      if (grp) lists.push([grp]);
+    }
+    return lists.length >= 2 ? explainConflicts(lists, 3) : [];
+  }
+
+  function* diagnoseInfeasibleSteps(courses, constraints = {}, options = {}) {
+    const now = typeof options.now === "function" ? options.now : () => performance.now();
+    const started = now();
+    const budget = options.timeBudgetMs ?? 800;
+    const countCap = options.countCap ?? 50;
+    const limit = options.limit ?? 5;
+    const signal = options.signal;
+
+    const pinnedConflicts = collectPinnedConflicts(courses, constraints);
+    const units = buildRemovableUnits(courses, constraints);
+    const found = [];
+    const singleFixes = new Set();
+    let timedOut = false;
+
+    const remaining = () => budget - (now() - started);
+
+    // 1-unit removals
+    for (let i = 0; i < units.length; i++) {
+      if (signal?.aborted || remaining() <= 0) { timedOut = true; break; }
+      const { courses: nextCourses, constraints: nextConstraints } = applyDiagnosisRemovals(courses, constraints, [units[i]]);
+      const res = solve(nextCourses, nextConstraints, { countCap, timeBudgetMs: Math.min(120, Math.max(10, remaining())), signal });
+      if (res.feasibleCount > 0) {
+        singleFixes.add(i);
+        found.push({ remove: [units[i]], count: res.feasibleCount, example: res.example });
+      }
+      yield;
+    }
+
+    // 2-unit removals (skip pairs where either single unit already fixes infeasibility)
+    for (let i = 0; i < units.length && !timedOut; i++) {
+      if (singleFixes.has(i)) continue;
+      for (let j = i + 1; j < units.length; j++) {
+        if (singleFixes.has(j)) continue;
+        if (signal?.aborted || remaining() <= 0) { timedOut = true; break; }
+        const { courses: nextCourses, constraints: nextConstraints } = applyDiagnosisRemovals(courses, constraints, [units[i], units[j]]);
+        const res = solve(nextCourses, nextConstraints, { countCap, timeBudgetMs: Math.min(80, Math.max(10, remaining())), signal });
+        if (res.feasibleCount > 0) {
+          found.push({ remove: [units[i], units[j]], count: res.feasibleCount, example: res.example });
+        }
+        yield;
+      }
+    }
+
+    found.sort((a, b) =>
+      a.remove.length - b.remove.length ||
+      b.count - a.count ||
+      a.remove.map(u => u.label).join("+").localeCompare(b.remove.map(u => u.label).join("+"))
+    );
+
+    return {
+      suggestions: found.slice(0, limit),
+      pinnedConflicts,
+      ms: now() - started,
+      timedOut
+    };
+  }
+
+  function diagnoseInfeasible(courses, constraints = {}, options = {}) {
+    const steps = diagnoseInfeasibleSteps(courses, constraints, options);
+    let step; do { step = steps.next(); } while (!step.done);
+    return step.value;
+  }
+
+  async function diagnoseInfeasibleAsync(courses, constraints = {}, options = {}) {
+    const yieldFn = typeof options.yieldFn === "function" ? options.yieldFn : defaultYieldToUI;
+    const steps = diagnoseInfeasibleSteps(courses, constraints, options);
+    while (true) {
+      const step = steps.next();
+      if (step.done) return step.value;
+      await yieldFn();
+    }
   }
 
   function explainConflicts(subjectGroupsList, limit = 3) {
@@ -906,6 +1111,9 @@
     solve,
     solveAsync,
     solveApprox,
+    diagnoseInfeasible,
+    diagnoseInfeasibleAsync,
+    applyDiagnosisRemovals,
     defaultConstraints,
     migratePreferences,
     getSessionConflict,

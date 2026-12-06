@@ -387,6 +387,36 @@
         background: #f1f3f5;
         border: 1px solid #dee2e6;
       }
+      .diagnosis-card {
+        margin-top: 8px;
+        border: 1px solid #ffc9c9;
+        background: #fff5f5;
+        color: #212529;
+        border-radius: 6px;
+        padding: 8px 10px;
+        font-size: 12px;
+      }
+      .diagnosis-title {
+        font-weight: 700;
+        color: #b91c1c;
+        margin-bottom: 6px;
+      }
+      .diagnosis-conflicts {
+        margin: 0 0 6px;
+        padding-left: 16px;
+        color: #495057;
+        font-size: 11.5px;
+      }
+      .diagnosis-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 4px 0;
+        border-top: 1px solid #ffe3e3;
+      }
+      .diagnosis-row:first-of-type { border-top: none; }
+      .diagnosis-text { flex: 1; min-width: 0; }
     </style>
 
     <div id="inlineShell">
@@ -413,6 +443,7 @@
 
         <div id="matrixContainer"></div>
         <div id="selectedDetails" class="summary-list"></div>
+        <div id="diagnosisCard" class="diagnosis-card" hidden></div>
 
         <div id="dataStatus" class="status-bar" role="status"></div>
         <details id="dataReportBanner" class="data-report-banner" hidden>
@@ -1270,10 +1301,105 @@
     }
   }
 
+  function hideDiagnosisCard() {
+    const card = $("diagnosisCard");
+    if (!card) return;
+    card.hidden = true;
+    card.replaceChildren();
+  }
+
+  function applySuggestionRemovalsToUI(units) {
+    saveUndo();
+    for (const u of units || []) {
+      if (u.type === "unpinGroup") {
+        const cid = String(u.value).split("|")[0];
+        pinnedSubjectCodes.delete(cid);
+        webSelectedGroups = webSelectedGroups.filter((g) => g.key !== u.value && g.ma_mon !== cid);
+        chrome.storage.local.set({ webSelectedGroups });
+        highlightSelectedRows();
+      } else if (u.type === "onlyAvailable") {
+        constraintsState.hard.onlyAvailable = false;
+      } else if (u.type === "clearCampuses") {
+        constraintsState.hard.campuses = [];
+      } else if (u.type === "forbiddenDay") {
+        constraintsState.hard.forbiddenDays = constraintsState.hard.forbiddenDays.filter((d) => d !== u.value);
+      } else if (u.type === "forbiddenPeriod") {
+        const key = JSON.stringify(u.value);
+        constraintsState.hard.forbiddenPeriods = constraintsState.hard.forbiddenPeriods.filter((fp) => JSON.stringify(fp) !== key);
+      } else if (u.type === "excludeLecturer") {
+        constraintsState.hard.excludeLecturers = constraintsState.hard.excludeLecturers.filter((l) => l !== u.value);
+      } else if (u.type === "requireLecturer") {
+        constraintsState.hard.requireLecturers = constraintsState.hard.requireLecturers.filter((l) => l !== u.value);
+      } else if (u.type === "maxPeriodsPerDay") {
+        constraintsState.hard.maxPeriodsPerDay = null;
+      } else if (u.type === "maxConsecutivePeriods") {
+        constraintsState.hard.maxConsecutivePeriods = null;
+      } else if (u.type === "dropCourse") {
+        selectedSubjectCodes.delete(u.value);
+        pinnedSubjectCodes.delete(u.value);
+        webSelectedGroups = webSelectedGroups.filter((g) => g.ma_mon !== u.value);
+        chrome.storage.local.set({ webSelectedGroups });
+        highlightSelectedRows();
+      }
+    }
+    syncControls();
+    renderSubjectTags();
+    renderCourseList($("searchInput").value);
+    hideDiagnosisCard();
+    markFilterDirty();
+    $("filterHint").textContent = "Đã áp dụng gợi ý — bấm nút Lọc để chạy lại";
+  }
+
+  function renderDiagnosisCard(diag) {
+    const card = $("diagnosisCard");
+    if (!card) return;
+    card.replaceChildren();
+    const conflicts = diag?.pinnedConflicts || [];
+    const suggestions = (diag?.suggestions || []).slice(0, 3);
+    if (!conflicts.length && !suggestions.length) {
+      card.hidden = true;
+      return;
+    }
+    const title = document.createElement("div");
+    title.className = "diagnosis-title";
+    title.textContent = "Không có lịch phù hợp — Gợi ý tháo gỡ tối thiểu:";
+    card.appendChild(title);
+
+    if (conflicts.length) {
+      const ul = document.createElement("ul");
+      ul.className = "diagnosis-conflicts";
+      for (const msg of conflicts) {
+        const li = document.createElement("li");
+        li.textContent = msg;
+        ul.appendChild(li);
+      }
+      card.appendChild(ul);
+    }
+
+    for (const s of suggestions) {
+      const row = document.createElement("div");
+      row.className = "diagnosis-row";
+      const text = document.createElement("span");
+      text.className = "diagnosis-text";
+      const label = s.remove.map((u) => u.label).join(" + ");
+      const countText = s.count >= 50 ? "≥50 phương án" : `${s.count} phương án`;
+      text.textContent = `${label} → có ${countText}`;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "secondary";
+      btn.textContent = "Áp dụng";
+      btn.addEventListener("click", () => applySuggestionRemovalsToUI(s.remove));
+      row.append(text, btn);
+      card.appendChild(row);
+    }
+    card.hidden = false;
+  }
+
   async function runFilterSolve() {
     const version = ++stateVersion;
     solveController?.abort();
     solveController = new AbortController();
+    hideDiagnosisCard();
     const taggedCodes = getAllTaggedSubjectCodes();
     const activePinnedIds = webSelectedGroups
       .filter((g) => pinnedSubjectCodes.has(g.ma_mon))
@@ -1327,6 +1453,15 @@
         : "Chưa tìm được lịch trong thời gian cho phép.";
     }
     renderDetailsList([]);
+
+    if (result.status === "no_solution" && typeof Core.diagnoseInfeasibleAsync === "function") {
+      const diag = await Core.diagnoseInfeasibleAsync(courses, solveConstraints, {
+        signal: solveController.signal,
+        timeBudgetMs: 800,
+        limit: 3
+      });
+      if (version === stateVersion) renderDiagnosisCard(diag);
+    }
   }
 
   $("applyFilterBtn").addEventListener("click", () => runFilterSolve());
