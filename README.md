@@ -2,7 +2,7 @@
 
 Extension Chrome/Edge (Manifest V3) **100% offline** hỗ trợ sinh viên PTIT xem ma trận thời khóa biểu 20 tuần và tự động xếp lịch tối ưu trực tiếp trên trang đăng ký môn học `https://dkmh.ptit.edu.vn/course-registration/`.
 
-> **An toàn & Riêng tư:** Chỉ đọc thụ động dữ liệu danh sách nhóm tổ (`w-locdsnhomto`), **tuyệt đối không** gọi API đăng ký (`w-xulydangky`), không tự tích checkbox đăng ký và không gửi dữ liệu ra ngoài.
+> **An toàn & Riêng tư:** Chỉ đọc thụ động dữ liệu danh sách nhóm tổ , **tuyệt đối không** gọi API đăng ký , không tự tích checkbox đăng ký và không gửi dữ liệu ra ngoài.
 
 ---
 
