@@ -1,26 +1,29 @@
-# Kiến trúc & Cơ chế Tự động Xếp lịch — PTIT Scheduler (v3.3.0, 100% Offline)
+# Kiến trúc & Cơ chế Tự động Xếp lịch — PTIT Scheduler (v3.4.0, 100% Offline)
 
-Tài liệu này mô tả đầy đủ kiến trúc hệ thống, luồng dữ liệu và **cơ chế tự động xếp lịch không dùng AI** của extension `PTIT Scheduler` tại `D:\ptit-scheduler-ext` (repo: `trungduc81/ptit-scheduler-extension`).
+Tài liệu này mô tả đầy đủ kiến trúc hệ thống, luồng dữ liệu và **cơ chế tự động xếp lịch không dùng AI** của extension `PTIT Scheduler` (repo: `trungduc81/ptit-scheduler-extension`).
 
 ---
 
 ## 1. Tổng quan & Quy tắc hệ thống
 
-* **Phiên bản:** `3.3.0` (Chrome/Edge Manifest V3) — **100% cục bộ/offline**, đã gỡ bỏ toàn bộ Gemini AI, Service Worker (`background.js`), trang cài đặt API key và quyền truy cập mạng ngoài.
+* **Phiên bản:** `3.4.0` (Chrome/Edge Manifest V3) — **100% cục bộ/offline**, không có Service Worker (`background.js`), không gọi mạng ngoài hay AI.
 * **Trang mục tiêu:** `https://dkmh.ptit.edu.vn/course-registration/` (Next.js + Mantine UI, bảng môn học dùng Virtual Scroll).
 * **Quyền trong `manifest.json`:** Chỉ dùng `permissions: ["storage"]` và `host_permissions: ["https://dkmh.ptit.edu.vn/*"]`.
 * **Quy tắc bảo mật bất biến:**
   * Chỉ đọc thụ động dữ liệu từ API sẵn có `w-locdsnhomto` và thao tác UI phía client.
   * **TUYỆT ĐỐI KHÔNG** gọi API đăng ký (`w-xulydangky`) hay tự động tích checkbox đăng ký của trường.
   * Không dùng `innerHTML` cho dữ liệu động từ API (chỉ dùng `textContent` / `createElement`).
+  * Kiểm tra biên `postMessage` nghiêm ngặt qua `validateCoursePayload` (≤ 20.000 dòng, kiểu dữ liệu chặt, `fetchedAt` hữu hạn).
 
-### Cấu trúc 4 file runtime chính
+### Cấu trúc các file runtime chính
 ```text
-D:\ptit-scheduler-ext\
-├── manifest.json       # Khai báo MV3: inject.js (MAIN) + scheduler-core.js, overlay.js (ISOLATED)
+ptit-scheduler-extension/
+├── manifest.json       # Khai báo MV3: inject.js (MAIN) + core, parser, overlay-state, overlay (ISOLATED)
 ├── inject.js           # Hook XHR/fetch ở MAIN world, tải đủ các trang w-locdsnhomto, bắn postMessage
-├── scheduler-core.js   # UMD core (không phụ thuộc DOM): parse TKB, chuẩn hóa, Bitmask, Solver, Scoring
-└── overlay.js          # Shadow DOM nhúng nối tiếp trên ĐKMH: Ma trận 20 tuần, Tag 2 nấc, Lọc cứng/mềm
+├── scheduler-core.js   # UMD core (không phụ thuộc DOM): parse TKB, chuẩn hóa, Bitmask, Solver, Scoring, Chẩn đoán vô nghiệm
+├── command-parser.js   # UMD parser lệnh tiếng Việt cục bộ (có dấu/không dấu, không đoán khi mơ hồ)
+├── overlay-state.js    # UMD logic thuần UI: tag 2 nấc, Undo 10 bước, reducer lệnh, banner dữ liệu cũ
+└── overlay.js          # Shadow DOM nhúng nối tiếp trên ĐKMH: Ma trận 20 tuần, Lọc cứng/mềm, Chẩn đoán, Ô lệnh nhanh
 ```
 
 ---
@@ -84,23 +87,21 @@ Trước khi đi vào cây tìm kiếm, mọi nhóm lớp không thỏa **Lọc 
 
 *(Nếu bất kỳ môn bắt buộc nào còn `0` nhóm sau bước này, bộ giải kết luận ngay `no_solution` trong `< 1ms`.)*
 
-#### Giai đoạn 2: Sắp thứ tự Heuristic (MRV + Value Ordering)
-1. **Trong mỗi môn (Value Ordering):** Chấm điểm đơn lẻ từng nhóm `scoreTotal([g], constraints)` và sắp giảm dần (hòa thì theo `id`). Nhờ đó DFS thử các nhóm "đẹp" trước, nhanh chóng tìm được Top 10 điểm cao để kích hoạt cắt nhánh sớm.
-2. **Giữa các môn (MRV — Minimum Remaining Values):** Sắp các môn theo `groups.length` tăng dần (môn nào bị ghim cố định chỉ có 1 nhóm hoặc ít lựa chọn nhất sẽ được ghép trước để sớm phát hiện ngõ cụt).
+#### Giai đoạn 2: Sắp thứ tự Heuristic (MRV động + Value Ordering)
+1. **Trong mỗi môn (Value Ordering):** Chấm điểm đơn lẻ từng nhóm `scoreTotal([g], constraints, { scoringWeeks })` và sắp giảm dần (hòa thì theo `id`). Nhờ đó DFS thử các nhóm "đẹp" trước, nhanh chóng tìm được Top 10 điểm cao để kích hoạt cắt nhánh sớm.
+2. **Giữa các môn (MRV động — Dynamic Minimum Remaining Values):** Tại mỗi nút của cây DFS, bộ giải chọn môn chưa gán có ít ứng viên hợp lệ nhất từ danh sách miền đã lọc (hòa thì giữ thứ tự tĩnh ban đầu). Nếu có môn về `0` lựa chọn thì quay lui ngay.
 
 #### Giai đoạn 3: Duyệt quay lui có Cắt nhánh (DFS + Forward Checking + Branch & Bound)
-Tại mỗi nút `(index, plan, mask)` của cây DFS:
-1. **Kiểm tra dừng sớm theo ngân sách:** Cứ mỗi 128 node kiểm tra `options.signal?.aborted` hoặc `performance.now() - started >= timeBudgetMs` (mặc định `1500ms`). Cứ mỗi `yieldEvery` node (`500` trên UI) thực hiện `yield` để `solveAsync` nhường luồng cho trình duyệt qua `setTimeout(resolve, 0)`, tránh treo giao diện.
+Tại mỗi nút `(domains, plan, mask)` của cây DFS:
+1. **Kiểm tra dừng sớm theo ngân sách tính toán:** Cứ mỗi 128 node kiểm tra `options.signal?.aborted` hoặc thời gian CPU thực chạy `elapsedCompute() >= timeBudgetMs` (mặc định `1500ms`, không tính thời gian chờ `yield`). Cứ mỗi `yieldEvery` node (`500` trên UI) thực hiện `yield` qua `scheduler.yield()` → `MessageChannel` → `setTimeout(0)` để tránh treo giao diện.
 2. **Branch & Bound bằng cận trên hợp lệ (`partialUpperBound`):**
    * Chỉ kích hoạt khi heap Top-$k$ đã đầy ($k = 10$) và `plan.length > 0`.
-   * Tính tổng điểm phạt tối thiểu không thể tránh khỏi của `plan` hiện tại dựa trên **6 tiêu chí đơn điệu không giảm** khi thêm môn: `early`, `late`, `weekend`, `campusSwitch`, `daysOnCampus`, `daysOff` (với mẫu số `denom = Math.max(1, totalWeeks, weeks.size)` là tổng số tuần tối đa của tập dữ liệu).
-   * Suy ra cận trên `upper = Math.max(0, 100 - minPenalty)`.
-   * Nếu `upper + 0.02 < top.worstScore()` (cộng epsilon `+0.02` tránh sai số làm tròn dấu phẩy động) → **cắt bỏ toàn bộ nhánh con**, vì mọi cách ghép hoàn chỉnh từ nhánh này đều chắc chắn thua phương án tệ nhất đang giữ trong Top 10.
+   * Tính tổng điểm phạt chuẩn hóa tối thiểu không thể tránh khỏi của `plan` hiện tại dựa trên **6 tiêu chí đơn điệu không giảm** khi thêm môn (`early`, `late`, `weekend`, `campusSwitch`, `daysOnCampus`, `daysOff`) với cùng mẫu số cố định `T = scoringWeeks` của toàn tập dữ liệu.
+   * Suy ra cận trên `upper = 100 - minPenalty` (không chặn sàn).
+   * Nếu `upper + 1e-9 < top.worstScore()` → **cắt bỏ toàn bộ nhánh con**, vì mọi cách ghép hoàn chỉnh từ nhánh này đều chắc chắn thua phương án tệ nhất đang giữ trong Top 10.
    * *(Lưu ý: `gaps` và `preferredLecturer` cố ý không đưa vào `partialUpperBound` vì thêm môn mới có thể lấp đầy tiết trống hoặc bổ sung giảng viên ưu tiên làm giảm điểm phạt — đảm bảo cận trên luôn hợp lệ 100%, không bao giờ cắt nhầm nghiệm tối ưu.)*
-3. **Thử từng nhóm ứng viên `group` của môn thứ `index`:**
-   * **Check bitmask:** `(mask & group.mask) !== 0n` → cắt ngay.
-   * **Check giới hạn theo ngày (`dayLimitsAllow`):** Kiểm tra `maxPeriodsPerDay` và `maxConsecutivePeriods` trên từng ngày thực tế `date`.
-   * **Forward Checking (Nhìn trước):** Tính `nextMask = mask | group.mask`, kiểm tra nhanh xem *tất cả các môn phía sau* (`index + 1 .. n - 1`) có còn ít nhất 1 nhóm không trùng `nextMask` và thỏa `dayLimitsAllow` hay không. Nếu có bất kỳ môn nào về 0 lựa chọn → cắt nhánh ngay lập tức.
+3. **Thử từng nhóm ứng viên `group` của môn được chọn bởi MRV động:**
+   * **Forward Checking & truyền miền đã lọc:** Tính `nextMask = mask | group.mask`, lọc một lần tất cả các môn còn lại theo `(nextMask & cand.mask) === 0n` và `dayLimitsAllow` (nếu có giới hạn tiết/ngày hoặc liên tiếp). Nếu có môn về 0 lựa chọn → cắt nhánh ngay; ngược lại truyền thẳng `nextDomains` xuống nút con mà không tính lại.
 
 #### Giai đoạn 4: Lưu giữ Top 10 phương án đa dạng (`topPlans(k = 10, minDiff = 2)`)
 * Dùng **worst-first min-heap** kích thước tối đa `k = 10` (`heap[0]` luôn là phương án điểm thấp nhất trong Top 10).
@@ -139,13 +140,16 @@ Duyệt từng tuần trong khoảng từ tuần đầu đến tuần cuối c�
 7. `daysOff`: số ngày trùng với danh sách `soft.preferDaysOff` nhưng vẫn có buổi học.
 8. `preferredLecturer`: số giảng viên trong `soft.preferLecturers` không xuất hiện trong phương án.
 
-### 4.3. Công thức tổng hợp
-Với mỗi tiêu chí, kết hợp **75% trung bình tất cả các tuần + 25% tuần nặng nhất** để vừa tối ưu tổng thể cả kỳ vừa tránh tuần bị dồn quá dày:
+### 4.3. Công thức chuẩn hóa `[0, 1]` với mẫu số cố định `T = scoringWeeks` (v3.4.0)
+Mọi phương án trong cùng một lần giải dùng chung một mẫu số `T = scoringWeeks` (tính một lần từ tập dữ liệu, tối thiểu `1`), giúp 6 tiêu chí đơn điệu không bao giờ bị "pha loãng" khi thêm môn ở cuối kỳ:
 ```text
-value   = 0.75 * mean(weeklyValues) + 0.25 * max(weeklyValues)
-penalty = value * Math.max(0, weight)
-total   = max(0, round((100 - sum(penalty)) * 100) / 100)
+value_i   = 0.75 * (sum(weeklyValues_i) / T) + 0.25 * max(weeklyValues_i)
+norm_i    = clamp(value_i / CRITERION_CAPS[i], 0, 1)
+penalty_i = 100 * (w_i / W) * norm_i      (W = tổng trọng số các tiêu chí đang bật)
+total     = 100 - sum(penalty_i)          (luôn nằm trong [0, 100], không chặn sàn, không làm tròn khi so sánh)
 ```
+* `CRITERION_CAPS`: `early: 12, late: 12, weekend: 2, campusSwitch: 6, gaps: 24, daysOnCampus: 7, daysOff: 7, preferredLecturer: max(1, preferLecturers.length)`.
+* Chỉ làm tròn 1 chữ số thập phân khi hiển thị trên UI (`localScore.toFixed(1)`). Hàm trả về thêm `parts[i] = { value, norm, penalty }`.
 
 ---
 
@@ -177,7 +181,9 @@ total   = max(0, round((100 - sum(penalty)) * 100) / 100)
 
 ---
 
-## 6. Điểm giới hạn kỹ thuật cần biết khi phát triển tiếp
-1. **Chặn sàn điểm `0`:** `calculateScheduleScore` dùng `Math.max(0, ...)` nên nếu bật quá nhiều tiêu chí nặng, các lịch bị trừ >100 điểm sẽ cùng về `0` (đã giảm thiểu bằng `PRIORITY_WEIGHTS = [8, 6, 4.5, ...]`, nhưng nếu muốn tuyệt đối không bão hòa thì nên so sánh bằng `rawScore = 100 - sum(penalty)` trong `topPlans`).
-2. **Đa dạng hóa tham lam:** `topPlans(k, minDiff)` lọc đa dạng theo thứ tự duyệt DFS chứ không giải bài toán tối ưu tập đa dạng toàn cục.
-3. **Kiểm thử:** Chạy `npm test` (Node ≥ 22, không cần cài package) để kiểm tra các file test lõi (`scheduler-core.test.js`, `course-model.test.js`, `data.test.js`, `exact-time.test.js`, `scoring.test.js`, `solver.test.js`, `drawer-size.test.js`) và mở `tests/overlay-smoke.html` để kiểm tra UI Shadow DOM.
+## 6. Tính năng v3.4.0 & Điểm giới hạn kỹ thuật
+1. **Báo cáo dữ liệu thiếu & lớp chưa xếp lịch (`normalizeCourses`):** Lớp có `tkb` rỗng hoặc `"Chưa xếp lịch"` được đánh dấu `complete: true, unscheduled: true, mask: 0n` (không chặn bộ giải); lớp lỗi/thiếu ngày TKB được ghi rõ vào `courses.report.excluded` và hiển thị qua banner cảnh báo mở rộng được.
+2. **Chẩn đoán vô nghiệm (`diagnoseInfeasible`):** Khi `status === "no_solution"`, tự động thử tháo gỡ 1–2 điều kiện tối thiểu trong ngân sách 800ms kèm giải thích trùng lịch giữa các lớp ghim, hiển thị tối đa 3 gợi ý (bấm "Áp dụng" chỉ cập nhật chip qua Undo, không tự chạy bộ giải).
+3. **Lệnh tiếng Việt cục bộ (`command-parser.js`):** Phân tích câu lệnh tiếng Việt có dấu/không dấu thành các thao tác lọc cứng/mềm; trả về `ambiguous` để người dùng chọn khi mơ hồ thay vì tự đoán.
+4. **Đa dạng hóa tham lam:** `topPlans(k, minDiff)` lọc đa dạng theo thứ tự duyệt DFS chứ không giải bài toán tối ưu tập đa dạng toàn cục.
+5. **Kiểm thử & Hiệu năng:** Chạy `npm test` (Node ≥ 22, không cần cài package), chạy `node bench/solver-bench.js` (xem `docs/PERF.md`), và xem checklist kiểm thử thủ công tại `docs/MANUAL_TEST.md`.

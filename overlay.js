@@ -1190,10 +1190,13 @@
     banner.hidden = false;
   }
 
+  let failedPagesList = [];
+
   function loadCoursesIntoState(payload) {
     if (!Core.validateCoursePayload(payload)) return;
     dataFetchedAt = payload.fetchedAt || payload.updatedAt || 0;
     partialData = Boolean(payload.partial);
+    failedPagesList = Array.isArray(payload.failedPages) ? payload.failedPages.slice() : [];
     updateDataStatus();
     courseCatalog = Core.normalizeCourses(payload.ds_nhom_to, {
       partial: payload.partial,
@@ -1239,6 +1242,18 @@
   }
 
   function updateDataStatus() {
+    const helper = globalThis.PTITOverlayState;
+    if (helper?.buildDataStatusBanner) {
+      const info = helper.buildDataStatusBanner({
+        fetchedAt: dataFetchedAt,
+        now: Date.now(),
+        partial: partialData,
+        failedPages: failedPagesList,
+        onlyAvailable: Boolean(constraintsState?.hard?.onlyAvailable)
+      });
+      $("dataStatus").textContent = info.text;
+      return;
+    }
     const minutes = dataFetchedAt ? Math.floor((Date.now() - dataFetchedAt) / 60000) : 0;
     $("dataStatus").textContent = (partialData ? "Dữ liệu chưa đủ trang; hãy tìm kiếm lại trên trang PTIT. " : "") +
       (minutes >= 10 ? "Dữ liệu đã cũ (" + minutes + " phút). Hãy tìm kiếm lại để cập nhật." : "");
@@ -1750,8 +1765,11 @@
   // 6. LẮNG NGHE DỮ LIỆU & SỰ KIỆN
   // =========================================================
   window.addEventListener("message", (event) => {
-    if (event.source !== window || event.origin !== location.origin || event.data?.type !== "PTIT_COURSES_DATA" ||
-        !Core.validateCoursePayload(event.data.payload)) return;
+    if (event.source !== window || event.origin !== location.origin || event.data?.type !== "PTIT_COURSES_DATA") return;
+    if (!Core.validateCoursePayload(event.data.payload)) {
+      console.warn("[PTIT Scheduler] Bỏ qua payload PTIT_COURSES_DATA không hợp lệ.");
+      return;
+    }
     chrome.storage.local.set({ ptitCourseData: event.data.payload });
     loadCoursesIntoState(event.data.payload);
   });
@@ -1772,6 +1790,7 @@
   $("onlyAvailable").addEventListener("change", () => {
     saveUndo();
     constraintsState.hard.onlyAvailable = $("onlyAvailable").checked;
+    updateDataStatus();
     markFilterDirty();
   });
 

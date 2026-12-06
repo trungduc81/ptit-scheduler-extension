@@ -210,8 +210,8 @@
       return;
     }
 
-    // 5. Lecturers (prefer / exclude / require)
-    const lecMatch = clause.match(/(?:ưu\s*tiên|uu\s*tien|thích(?:\s+học)?|thich(?:\s+hoc)?|muốn(?:\s+học)?|muon(?:\s+hoc)?|loại|loai|tránh|tranh|không\s+học|khong\s+hoc|ko\s+học|ko\s+hoc|cấm|cam|bắt\s*buộc|bat\s*buoc|chỉ\s+học|chi\s+hoc)\s+(?:gv|giảng\s*viên|giang\s*vien|thầy|thay|cô|co)\s+(.+)$/i);
+    // 5. Lecturers (prefer / exclude / require) — negative lookahead prevents matching "co so" as "co" (lecturer)
+    const lecMatch = clause.match(/(?:ưu\s*tiên|uu\s*tien|thích(?:\s+học)?|thich(?:\s+hoc)?|muốn(?:\s+học)?|muon(?:\s+hoc)?|loại|loai|tránh|tranh|không\s+học|khong\s+hoc|ko\s+học|ko\s+hoc|cấm|cam|bắt\s*buộc|bat\s*buoc|chỉ\s+học|chi\s+hoc)\s+(?:gv|giảng\s*viên|giang\s*vien|thầy|thay|(?:cô|co)(?!\s+(?:sở|so)\b))\s+(.+)$/i);
     if (lecMatch) {
       const rawName = lecMatch[1].trim();
       const prefixNorm = normalizeText(clause.slice(0, lecMatch.index + lecMatch[0].length - rawName.length));

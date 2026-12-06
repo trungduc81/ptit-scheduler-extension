@@ -236,12 +236,21 @@
   }
 
   function validateCoursePayload(payload) {
-    return Boolean(payload && Array.isArray(payload.ds_nhom_to) && payload.ds_nhom_to.length<=50000 &&
-      payload.ds_nhom_to.every(g=>g&&typeof g.ma_mon==="string"&&typeof g.nhom_to==="string"&&
-        typeof g.ten_mon==="string"&&typeof g.tkb==="string"&&g.tkb.length<50000&&
-        (g.to==null||typeof g.to==="string")) &&
-      (payload.fetchedAt==null||Number.isFinite(payload.fetchedAt)) &&
-      (payload.failedPages==null||Array.isArray(payload.failedPages)&&payload.failedPages.every(Number.isInteger)));
+    if (!payload || typeof payload !== "object") return false;
+    if (!Array.isArray(payload.ds_nhom_to) || payload.ds_nhom_to.length > 20000) return false;
+    if (payload.fetchedAt != null && (typeof payload.fetchedAt !== "number" || !Number.isFinite(payload.fetchedAt) || payload.fetchedAt < 0)) return false;
+    if (payload.partial != null && typeof payload.partial !== "boolean") return false;
+    if (payload.failedPages != null && (!Array.isArray(payload.failedPages) || !payload.failedPages.every(p => Number.isInteger(p) && p >= 0))) return false;
+    return payload.ds_nhom_to.every(g =>
+      g && typeof g === "object" &&
+      typeof g.ma_mon === "string" && g.ma_mon.length <= 64 &&
+      typeof g.nhom_to === "string" && g.nhom_to.length <= 32 &&
+      typeof g.ten_mon === "string" && g.ten_mon.length <= 256 &&
+      typeof g.tkb === "string" && g.tkb.length <= 50000 &&
+      (g.to == null || (typeof g.to === "string" && g.to.length <= 32)) &&
+      (g.co_so == null || (typeof g.co_so === "string" && g.co_so.length <= 128)) &&
+      (g.sl_cl == null || g.sl_cl === "" || (typeof g.sl_cl === "number" && Number.isFinite(g.sl_cl)) || (typeof g.sl_cl === "string" && Number.isFinite(Number(g.sl_cl))))
+    );
   }
 
   function resolveLecturer(query, catalog) {
@@ -654,7 +663,11 @@
     if (typeof MessageChannel !== "undefined") {
       return new Promise((resolve) => {
         const ch = new MessageChannel();
-        ch.port1.onmessage = () => resolve();
+        ch.port1.onmessage = () => {
+          ch.port1.close();
+          ch.port2.close();
+          resolve();
+        };
         ch.port2.postMessage(null);
       });
     }
@@ -829,7 +842,7 @@
         forbiddenPeriods: (h.forbiddenPeriods || []).map(fp => ({ ...fp })),
         campuses: [...(h.campuses || [])],
         excludeLecturers: [...(h.excludeLecturers || [])],
-        requireLecturers: [...(h.requireLecturers || [])]
+        requireLecturers: Array.isArray(h.requireLecturers) ? [...h.requireLecturers] : { ...(h.requireLecturers || {}) }
       },
       soft: {
         ...base.soft,
@@ -865,8 +878,14 @@
     for (const lec of (hard.excludeLecturers || [])) {
       units.push({ type: "excludeLecturer", value: lec, label: `Bỏ loại GV ${lec}` });
     }
-    for (const lec of (hard.requireLecturers || [])) {
-      units.push({ type: "requireLecturer", value: lec, label: `Bỏ bắt buộc GV ${lec}` });
+    if (Array.isArray(hard.requireLecturers)) {
+      for (const lec of hard.requireLecturers) {
+        units.push({ type: "requireLecturer", value: lec, label: `Bỏ bắt buộc GV ${lec}` });
+      }
+    } else if (hard.requireLecturers && typeof hard.requireLecturers === "object") {
+      for (const [cid, lec] of Object.entries(hard.requireLecturers)) {
+        if (lec) units.push({ type: "requireLecturer", value: { courseId: cid, lecturer: lec }, label: `Bỏ bắt buộc GV ${lec} (${cid})` });
+      }
     }
     if (hard.maxPeriodsPerDay) {
       units.push({ type: "maxPeriodsPerDay", value: hard.maxPeriodsPerDay, label: `Bỏ giới hạn tối đa ${hard.maxPeriodsPerDay} tiết/ngày` });
@@ -901,7 +920,13 @@
       } else if (u.type === "excludeLecturer") {
         nextConstraints.hard.excludeLecturers = nextConstraints.hard.excludeLecturers.filter(l => l !== u.value);
       } else if (u.type === "requireLecturer") {
-        nextConstraints.hard.requireLecturers = nextConstraints.hard.requireLecturers.filter(l => l !== u.value);
+        if (Array.isArray(nextConstraints.hard.requireLecturers)) {
+          nextConstraints.hard.requireLecturers = nextConstraints.hard.requireLecturers.filter(l => l !== u.value);
+        } else if (nextConstraints.hard.requireLecturers && typeof nextConstraints.hard.requireLecturers === "object") {
+          if (u.value && typeof u.value === "object" && u.value.courseId) {
+            delete nextConstraints.hard.requireLecturers[u.value.courseId];
+          }
+        }
       } else if (u.type === "maxPeriodsPerDay") {
         nextConstraints.hard.maxPeriodsPerDay = null;
       } else if (u.type === "maxConsecutivePeriods") {
