@@ -626,7 +626,15 @@
     return null;
   }
 
+  function isCourseRegistrationPage() {
+    return /^\/course-registration(\/|$)/i.test(location.pathname);
+  }
+
   function mountHost() {
+    if (!isCourseRegistrationPage()) {
+      if (host.parentElement) host.remove();
+      return;
+    }
     const filterAnchor = findFilterSectionAnchor();
     if (filterAnchor && filterAnchor.parentElement) {
       if (host.nextElementSibling === filterAnchor && host.parentElement === filterAnchor.parentElement) return;
